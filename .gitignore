@@ -1,0 +1,21 @@
+# Build output
+build/
+cmake-build-*/
+out/
+compile_commands.json
+.cache/
+
+# Market data is never committed (fetch with tools/download_data.sh)
+data/
+*.itch
+*.itch.gz
+*.7z
+
+# Python
+__pycache__/
+.venv/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
