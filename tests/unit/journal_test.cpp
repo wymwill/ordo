@@ -1,10 +1,13 @@
 #include <doctest/doctest.h>
 
-#include "journal/module.hpp"
-#include "matching/module.hpp"
+#include <type_traits>
 
-TEST_CASE("journal: module links") { CHECK(lob::journal::module_name() == "journal"); }
+#include "journal/journal.hpp"
 
-TEST_CASE("journal: can reach its dependency matching") {
-  CHECK(lob::matching::module_name() == "matching");
+// M5 adds the real tests (write, kill, reread, compare hashes).
+TEST_CASE("journal: commands are plain data that can be written as bytes") {
+  static_assert(std::is_trivially_copyable_v<lob::matching::NewOrder>);
+  static_assert(std::is_trivially_copyable_v<lob::matching::CancelOrder>);
+  static_assert(std::is_trivially_copyable_v<lob::matching::ModifyOrder>);
+  CHECK(true);
 }

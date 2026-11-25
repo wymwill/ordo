@@ -1,8 +1,16 @@
 #include <doctest/doctest.h>
 
-#include "book/module.hpp"
-#include "feed/module.hpp"
+#include <variant>
 
-TEST_CASE("feed: module links") { CHECK(lob::feed::module_name() == "feed"); }
+#include "feed/itch.hpp"
+#include "feed/lobster.hpp"
 
-TEST_CASE("feed: can reach its dependency book") { CHECK(lob::book::module_name() == "book"); }
+using namespace lob::feed;
+
+// M4 adds parser tests and golden replays.
+TEST_CASE("feed: FeedEvent holds each kind of book change") {
+  FeedEvent event = FeedAdd{.id = 1, .side = lob::Side::Buy, .price = 100, .qty = 5};
+  CHECK(std::holds_alternative<FeedAdd>(event));
+  event = FeedDelete{.id = 1};
+  CHECK(std::holds_alternative<FeedDelete>(event));
+}

@@ -1,21 +1,27 @@
 #pragma once
-// Fundamental vocabulary types shared by every module. See docs/adr/0002-integer-tick-prices.md.
+// Vocabulary types shared by every module. See docs/adr/0002-integer-tick-prices.md.
 
 #include <cstdint>
 
 namespace lob {
 
-/// Price in integer ticks. Never a floating-point value: 1 tick = the instrument's minimum
-/// price increment. Signed so that price differences (spreads, bands) are natural.
+/// Price in integer ticks (1 tick = the instrument's minimum price increment).
+/// Never floating point. Signed so differences (spreads, price bands) are natural.
 using Price = std::int64_t;
 
-/// Quantity in lots/shares. Unsigned 32-bit is enough for any single order on real venues.
+/// Quantity of one order, in lots/shares. Sums over many orders use std::uint64_t.
 using Qty = std::uint32_t;
 
-/// Exchange-assigned order identifier, unique for the lifetime of a session.
+/// Order identifier chosen by the sender. Unique among *resting* orders of one book.
 using OrderId = std::uint64_t;
 
-/// Nanoseconds since an arbitrary epoch (the clock module will define which).
+/// Identifies the participant that owns an order (risk limits, self-trade checks).
+using ClientId = std::uint32_t;
+
+/// Per-stream message sequence number (journal records, protocol messages).
+using SeqNum = std::uint64_t;
+
+/// Nanoseconds from core/clock.hpp. Only differences are meaningful.
 using Timestamp = std::uint64_t;
 
 enum class Side : std::uint8_t { Buy, Sell };

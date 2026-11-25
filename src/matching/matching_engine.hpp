@@ -1,0 +1,75 @@
+#pragma once
+// Applies Commands to one OrderBook under price-time priority and emits Events.
+//
+// The engine is the ONLY writer of its book, and its output depends only on the order of the
+// commands it receives (no clocks, no randomness). That is what makes replay deterministic.
+
+#include "book/order_book.hpp"
+#include "matching/commands.hpp"
+#include "matching/events.hpp"
+
+namespace lob::matching {
+
+class MatchingEngine {
+ public:
+  explicit MatchingEngine(EventSink& sink) : sink_(sink) {}
+
+  /// Dispatches to on_new / on_cancel / on_modify.
+  void apply(const Command& command);
+
+  /// NEW ORDER
+  ///
+  /// Validation, in this order. The first failure emits OrderRejected and nothing else:
+  ///   1. qty == 0                                -> InvalidQty
+  ///   2. type != Market and price <= 0           -> InvalidPrice
+  ///   3. id is already resting in the book       -> DuplicateId
+  /// Otherwise emit OrderAccepted.
+  ///
+  /// A resting price is ACCEPTABLE when: Buy limit -> ask <= price; Sell limit -> bid >= price;
+  /// Market -> any price.
+  ///
+  /// FillOrKill only: first sum the qty available at acceptable prices. If it is < qty, emit
+  /// OrderCancelled{qty, FokNotFillable} and stop. No trades, book unchanged.
+  ///
+  /// Matching: while qty remains and the opposite side's best price is acceptable:
+  ///   * take the opposite side's front() order (best price, oldest first)
+  ///   * fill = min(remaining, resting qty), at the RESTING order's price
+  ///   * emit Trade, then LevelUpdate for that resting level (new total, 0 if emptied)
+  ///   * a fully filled resting order leaves the book
+  ///
+  /// Remainder (qty > 0 after matching):
+  ///   * Limit             -> rests at its price, back of the queue; emit LevelUpdate
+  ///   * ImmediateOrCancel -> emit OrderCancelled{remaining, IocRemainder}
+  ///   * Market            -> emit OrderCancelled{remaining, MarketNoLiquidity}
+  ///   * FillOrKill        -> cannot happen (checked up front)
+  ///
+  /// After every command the book is NOT crossed: best bid < best ask whenever both exist.
+  /// Self-trades are allowed for now (prevention is an M9 stretch).
+  void on_new(const NewOrder& order);
+
+  /// CANCEL
+  ///   * id not resting -> OrderRejected{UnknownId}
+  ///   * else remove it; emit OrderCancelled{remaining, UserRequested}, then LevelUpdate.
+  void on_cancel(const CancelOrder& cancel);
+
+  /// MODIFY (new_qty is the new REMAINING qty)
+  ///
+  /// Validation, in order: id not resting -> UnknownId; new_qty == 0 -> InvalidQty;
+  /// new_price <= 0 -> InvalidPrice. Rejections change nothing.
+  ///
+  ///   * same price and new_qty <= current qty: reduce in place, KEEPING queue priority.
+  ///     Emit OrderModified{kept_priority = true}, then LevelUpdate if the qty changed.
+  ///   * price changed or qty increased: LOSES priority. Emit OrderModified{kept_priority =
+  ///     false}, then remove the order (LevelUpdate) and re-enter it as a Limit order with the
+  ///     same id, client and side, following the on_new matching and remainder rules (so a
+  ///     re-priced order may trade immediately). No second OrderAccepted.
+  void on_modify(const ModifyOrder& modify);
+
+  [[nodiscard]] const book::OrderBook& book() const noexcept { return book_; }
+
+ private:
+  book::OrderBook book_;
+  [[maybe_unused]] EventSink& sink_;  // TODO(me): drop [[maybe_unused]] once used
+};
+
+}  // namespace lob::matching

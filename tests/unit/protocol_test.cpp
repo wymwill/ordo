@@ -1,10 +1,14 @@
 #include <doctest/doctest.h>
 
-#include "matching/module.hpp"
-#include "protocol/module.hpp"
+#include <cstddef>
 
-TEST_CASE("protocol: module links") { CHECK(lob::protocol::module_name() == "protocol"); }
+#include "protocol/messages.hpp"
 
-TEST_CASE("protocol: can reach its dependency matching") {
-  CHECK(lob::matching::module_name() == "matching");
+using namespace lob::protocol;
+
+// messages.hpp static_asserts the sizes; this checks that the header comes first.
+TEST_CASE("protocol: every message starts with its header") {
+  CHECK(offsetof(NewOrderMsg, header) == 0);
+  CHECK(offsetof(CancelMsg, header) == 0);
+  CHECK(offsetof(ModifyMsg, header) == 0);
 }

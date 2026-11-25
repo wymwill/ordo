@@ -1,10 +1,12 @@
 #include <doctest/doctest.h>
 
-#include "net/module.hpp"
-#include "protocol/module.hpp"
+#include <type_traits>
 
-TEST_CASE("net: module links") { CHECK(lob::net::module_name() == "net"); }
+#include "net/tcp_gateway.hpp"
+#include "net/udp_publisher.hpp"
 
-TEST_CASE("net: can reach its dependency protocol") {
-  CHECK(lob::protocol::module_name() == "protocol");
+// M7 adds loopback tests.
+TEST_CASE("net: CommandSink is an interface") {
+  static_assert(std::is_abstract_v<lob::net::CommandSink>);
+  CHECK(true);
 }
