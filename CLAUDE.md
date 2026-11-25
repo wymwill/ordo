@@ -42,7 +42,22 @@ lob/
 ```
 Dependencies flow one way: core ← book ← matching ← risk/journal ← protocol/feed ← net ← apps. Document it in `architecture.md`.
 
+## The project in one sentence
+**A C++20 price-time matching engine that is proven correct against real NASDAQ order flow, then
+made fast one measured change at a time.** Every milestone must answer one of two interview
+questions with evidence: *"How do you know it is correct?"* and *"How do you know it is fast?"*
+Nothing goes in the README that a single command cannot reproduce.
+
 ## Milestones (one at a time; follow the teaching loop; stop after each)
-- **M0 Skeleton:** layout, CMake targets, CI (macOS + Ubuntu, Debug + Release), clang-format, docs stubs, one passing test per module.
-- **M1 Correct matching engine:** limit/market/IOC/FOK orders, cancel, modify (priority rules), price-time priority, partial fills, events. A simple **reference model** (`std::map` + `std::deque`) plus **randomized differential tests** (millions of ops, recorded seeds) and **invariant checks** after every op in Debug: no crossed book, level qty = sum of orders, FIFO preserved, volume conservation.
-- **M2 Benchmark harness:** synthetic realistic order flow, per-op latency into a histogram (p50/p90/p99/p99.9/max), throughput, warm-up, timer-overhead measurement, coordinated-omission awareness. Results to
+Phase A builds the proof. Phase B makes it fast. Phase C turns it into a service.
+
+- **M0 Skeleton (done):** layout, CMake, CI (macOS + Ubuntu, Debug + Release), clang-format, docs, interfaces.
+- **M1 Correct matching engine:** limit/market/IOC/FOK, cancel, modify (priority rules), price-time priority, partial fills, events, exactly as specified in `matching_engine.hpp`. A **reference model** (`std::map` + `std::deque`), **randomized differential tests** (millions of ops, recorded seeds), an **event ledger** (volume conservation) and **invariant checks** after every op in Debug. Gate: 10M differential ops, zero mismatches, sanitizers clean.
+- **M2 Real-data proof, book level:** LOBSTER parser, replay NASDAQ messages into `OrderBook`, compare **top-10 levels after every message** with LOBSTER's orderbook file. Gate: 100% match on every free sample day, mismatch report names the message.
+- **M3 Real-data proof, engine level:** drive the *matching engine* with NASDAQ order flow (each LOBSTER execution becomes an aggressive IOC) and check our trades reproduce NASDAQ's executions. Gate: every visible execution reproduced; every miss explained (e.g. hidden liquidity).
+- **M4 Benchmark harness:** replay real NASDAQ flow and synthetic flow; per-op latency histogram (p50/p90/p99/p99.9/max), throughput, warm-up, timer overhead, coordinated omission. Predict before every run. Results to `benchmarks/results/` + plots.
+- **M5 Optimize, one change at a time:** array price ladder, intrusive lists, memory pool, cache-friendly layout, branch reduction, zero hot-path allocations. A before/after table per change, profiled with perf/Instruments. M1-M3 gates must stay green after every change.
+- **M6 Full-day scale:** NASDAQ ITCH 5.0 full-day replay, one book per symbol, msgs/sec, consistency checks; libFuzzer on both parsers.
+- **M7 Determinism + recovery:** append-only input journal; kill -9 at random points, restart, replay, prove identical state hash.
+- **M8 Exchange service:** TCP gateway with our binary protocol (framing, partial reads, sequence numbers), pre-trade risk, gateway -> SPSC -> matching -> publisher threads, pinning, per-stage and tick-to-trade latency.
+- **Stretch (I choose):** opening/closing auctions, pro-rata matching, UDP multicast market data with gap recovery, self-trade prevention, kernel bypass, FPGA feed parser.
