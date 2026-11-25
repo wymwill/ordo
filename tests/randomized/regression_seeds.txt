@@ -1,0 +1,2 @@
+# Seeds that once failed, replayed on every test run forever.
+# Format: <seed> <ops>   (copy the line printed by a failing run)

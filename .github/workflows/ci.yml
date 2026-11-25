@@ -27,6 +27,10 @@ jobs:
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
 
+      - name: Long differential run (2M commands)
+        if: matrix.preset == 'ci-release'
+        run: ./build/ci-release/tests/test_differential --seed 1 --seeds 2 --ops 1000000
+
   format:
     runs-on: ubuntu-latest
     steps:
