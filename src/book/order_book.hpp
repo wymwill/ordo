@@ -21,6 +21,7 @@ struct RestingOrder {
   Side side{};
   Price price{};
   Qty qty{};
+  bool operator==(const RestingOrder&) const = default;
 };
 
 /// Aggregated view of one price level: what depth queries and market data show.
@@ -28,6 +29,7 @@ struct LevelView {
   Price price{};
   std::uint64_t total_qty{};  ///< Sum of the remaining qty of every order at this price.
   std::uint32_t order_count{};
+  bool operator==(const LevelView&) const = default;
 };
 
 /// Invariants (the M1 invariant checker asserts these after every operation in Debug):
@@ -74,6 +76,12 @@ class OrderBook {
   [[nodiscard]] std::size_t order_count() const;
 
   [[nodiscard]] bool empty() const { return order_count() == 0; }
+
+  /// Walks the whole internal structure (slow, O(orders)) and returns true iff invariants 1-3
+  /// hold AND every index you keep agrees with the levels (e.g. every order reachable by id is
+  /// in its level's queue and vice versa). The engine asserts this after every command in
+  /// Debug builds, so a bookkeeping bug fails at the exact command that caused it.
+  [[nodiscard]] bool check_invariants() const;
 
  private:
   // TODO(me): storage. M1: anything correct and simple (e.g. one ordered map of levels per

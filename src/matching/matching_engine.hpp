@@ -14,7 +14,8 @@ class MatchingEngine {
  public:
   explicit MatchingEngine(EventSink& sink) : sink_(sink) {}
 
-  /// Dispatches to on_new / on_cancel / on_modify.
+  /// Dispatches to on_new / on_cancel / on_modify. In Debug builds it then asserts that the
+  /// book's invariants hold and that the book is not crossed.
   void apply(const Command& command);
 
   /// NEW ORDER
@@ -66,6 +67,9 @@ class MatchingEngine {
   void on_modify(const ModifyOrder& modify);
 
   [[nodiscard]] const book::OrderBook& book() const noexcept { return book_; }
+
+  /// true iff both sides are non-empty and best bid >= best ask. Never true after apply().
+  [[nodiscard]] bool is_crossed() const;
 
  private:
   book::OrderBook book_;

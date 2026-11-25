@@ -23,16 +23,19 @@ struct NewOrder {
   OrderType type{};
   Price price{};  ///< Limit price in ticks. Ignored for Market.
   Qty qty{};
+  bool operator==(const NewOrder&) const = default;
 };
 
 struct CancelOrder {
   OrderId id{};
+  bool operator==(const CancelOrder&) const = default;
 };
 
 struct ModifyOrder {
   OrderId id{};
   Price new_price{};
   Qty new_qty{};  ///< New REMAINING qty (not a delta, not the original size).
+  bool operator==(const ModifyOrder&) const = default;
 };
 
 using Command = std::variant<NewOrder, CancelOrder, ModifyOrder>;

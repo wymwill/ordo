@@ -1,5 +1,6 @@
 #include "matching/matching_engine.hpp"
 
+#include <cassert>
 #include <type_traits>
 
 namespace lob::matching {
@@ -18,6 +19,16 @@ void MatchingEngine::apply(const Command& command) {
         }
       },
       command);
+
+  // Debug builds check the whole book after every command; Release compiles this away.
+  assert(book_.check_invariants());
+  assert(!is_crossed());
+}
+
+bool MatchingEngine::is_crossed() const {
+  const auto bid = book_.best_price(Side::Buy);
+  const auto ask = book_.best_price(Side::Sell);
+  return bid && ask && *bid >= *ask;
 }
 
 void MatchingEngine::on_new(const NewOrder& /*order*/) {

@@ -27,12 +27,14 @@ enum class CancelReason : std::uint8_t {
 /// A NewOrder passed validation. Always the first event for that order.
 struct OrderAccepted {
   OrderId id{};
+  bool operator==(const OrderAccepted&) const = default;
 };
 
 /// A command failed validation. Nothing else is emitted for that command.
 struct OrderRejected {
   OrderId id{};
   RejectReason reason{};
+  bool operator==(const OrderRejected&) const = default;
 };
 
 /// One fill between the incoming (aggressor) order and one resting order.
@@ -42,6 +44,7 @@ struct Trade {
   Side aggressor_side{};
   Price price{};  ///< Always the RESTING order's price.
   Qty qty{};
+  bool operator==(const Trade&) const = default;
 };
 
 /// An order (or its remainder) left the system without trading.
@@ -49,6 +52,7 @@ struct OrderCancelled {
   OrderId id{};
   Qty cancelled_qty{};
   CancelReason reason{};
+  bool operator==(const OrderCancelled&) const = default;
 };
 
 /// A ModifyOrder was applied.
@@ -57,6 +61,7 @@ struct OrderModified {
   Price new_price{};
   Qty new_qty{};
   bool kept_priority{};  ///< true iff the order kept its place in the queue
+  bool operator==(const OrderModified&) const = default;
 };
 
 /// The aggregated qty at one price level changed. total_qty == 0 means the level is gone.
@@ -64,6 +69,7 @@ struct LevelUpdate {
   Side side{};
   Price price{};
   std::uint64_t total_qty{};
+  bool operator==(const LevelUpdate&) const = default;
 };
 
 using Event =

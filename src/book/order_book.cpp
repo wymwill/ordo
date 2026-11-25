@@ -36,4 +36,8 @@ std::size_t OrderBook::order_count() const {
   return 0;  // TODO(me)
 }
 
+bool OrderBook::check_invariants() const {
+  return true;  // TODO(me): check invariants 1-3 and your index structures
+}
+
 }  // namespace lob::book
