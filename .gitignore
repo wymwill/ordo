@@ -1,3 +1,6 @@
+# Private notes: milestone guides and learning log, never committed
+notes/
+
 # Build output
 build/
 cmake-build-*/

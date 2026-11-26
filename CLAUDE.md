@@ -12,7 +12,8 @@
   1. Before I code: a short explanation of the concepts + 2–3 links to read.
   2. Before any benchmark: ask me to **predict** the result and write it down.
   3. After I finish: **quiz me** with 5 interview-style questions on what I built, then review my code like a senior engineer (correctness, edge cases, performance, clarity).
-  4. Remind me to update `docs/learning-log.md`, then **stop and wait**.
+  4. Remind me to update `notes/learning-log.md`, then **stop and wait**.
+- Mentor material (milestone guides in `notes/guides/`, my learning log) lives in `notes/`, which is gitignored and never pushed. The repo holds only what the code needs.
 - Record key design decisions as short ADRs in `docs/adr/`. Ask before adding dependencies or making hard-to-undo choices.
 
 ## Technical constraints
@@ -26,7 +27,8 @@
 ```
 lob/
 ├── CMakeLists.txt  README.md  .clang-format  .github/workflows/ci.yml
-├── docs/  architecture.md  adr/  learning-log.md  results.md
+├── docs/  architecture.md  adr/  verification.md  results.md
+├── notes/  private and gitignored: guides/, learning-log.md
 ├── src/
 │   ├── core/       types, memory pool, clock/timestamps, latency histogram
 │   ├── book/       price levels, order storage, top-of-book/depth queries
