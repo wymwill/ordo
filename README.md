@@ -1,7 +1,10 @@
-# lob: a matching engine proven against real NASDAQ order flow
+# Ordo
 
-A single-threaded C++20 price-time matching engine. Correctness is proven three ways: a
-differential test against a reference model, invariants checked after every operation, and an
+*ordo* (Latin): order, rank, sequence. Every order book is a ranking, and price-time priority
+decides who is first in line.
+
+Ordo is a single-threaded C++20 price-time matching engine, proven against real NASDAQ order
+flow. Correctness is proven three ways: a differential test against a reference model, invariants checked after every operation, and an
 exact replay of real NASDAQ order books. Then it is made fast one measured change at a time.
 
 > **Status:** M0 done (skeleton and interfaces). M1 (correct matching engine) in progress.
