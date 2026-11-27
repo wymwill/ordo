@@ -13,7 +13,7 @@ exact replay of real NASDAQ order books. Then it is made fast one measured chang
 | Matches the spec on random order flow | 10M differential ops vs reference model, 0 mismatches | pending (M1) |
 | Rebuilds NASDAQ's book exactly | top-10 levels equal LOBSTER after every message | pending (M2) |
 | Reproduces NASDAQ's trades | every visible execution reproduced from real order flow | pending (M3) |
-| Latency | p50 / p99 / p99.9 per op on real NASDAQ flow | pending (M4) |
+| Latency | p50 / p99 / p99.9 per op on synthetic order flow | pending (M4-lite) |
 | Optimizations | before/after table per change | pending (M5) |
 
 Every row links to a command that reproduces it. See [docs/verification.md](docs/verification.md).
