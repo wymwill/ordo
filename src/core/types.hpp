@@ -1,5 +1,5 @@
 #pragma once
-// Vocabulary types shared by every module. See docs/adr/0002-integer-tick-prices.md.
+// Vocabulary types shared by every module. Prices are integer ticks, never floating point.
 
 #include <cstdint>
 

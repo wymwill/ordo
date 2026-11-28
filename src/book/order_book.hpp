@@ -3,7 +3,8 @@
 //
 // The book is storage plus queries. It never decides whether orders cross: the matching
 // engine (or the feed replayer, for someone else's book) tells it exactly what to change.
-// That split is what lets M4 reuse this class to rebuild NASDAQ's book from ITCH data.
+// That split is what lets the feed replay reuse this class to rebuild NASDAQ's book from
+// LOBSTER data.
 
 #include <cstddef>
 #include <cstdint>
@@ -32,7 +33,7 @@ struct LevelView {
   bool operator==(const LevelView&) const = default;
 };
 
-/// Invariants (the M1 invariant checker asserts these after every operation in Debug):
+/// Invariants (asserted after every operation in Debug builds):
 ///  1. Every resting order has qty > 0 and an id unique within the book.
 ///  2. A level's total_qty == the sum of its orders' qty. Empty levels do not exist.
 ///  3. Within a level, orders are in arrival (FIFO) order.
@@ -78,14 +79,13 @@ class OrderBook {
   [[nodiscard]] bool empty() const { return order_count() == 0; }
 
   /// Walks the whole internal structure (slow, O(orders)) and returns true iff invariants 1-3
-  /// hold AND every index you keep agrees with the levels (e.g. every order reachable by id is
+  /// hold AND every index agrees with the levels (e.g. every order reachable by id is
   /// in its level's queue and vice versa). The engine asserts this after every command in
   /// Debug builds, so a bookkeeping bug fails at the exact command that caused it.
   [[nodiscard]] bool check_invariants() const;
 
  private:
-  // TODO(me): storage. M1: anything correct and simple (e.g. one ordered map of levels per
-  // side, a FIFO per level, a hash map from id to order). M3 replaces it piece by piece.
+  // TODO: storage.
 };
 
 }  // namespace lob::book

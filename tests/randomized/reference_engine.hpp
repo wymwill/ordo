@@ -31,8 +31,8 @@ class ReferenceEngine {
   [[nodiscard]] std::size_t order_count() const;
 
  private:
-  [[maybe_unused]] matching::EventSink& sink_;  // TODO(me): drop [[maybe_unused]] once used
-  // TODO(me): std::map + std::deque per side
+  [[maybe_unused]] matching::EventSink& sink_;  // TODO: drop [[maybe_unused]] once used
+  // TODO: std::map + std::deque per side
 };
 
 }  // namespace lob::testing

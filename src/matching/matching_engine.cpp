@@ -32,15 +32,15 @@ bool MatchingEngine::is_crossed() const {
 }
 
 void MatchingEngine::on_new(const NewOrder& /*order*/) {
-  // TODO(me): follow the rules in matching_engine.hpp exactly. Emit with sink_.on_event(...).
+  // TODO: follow the rules in matching_engine.hpp exactly. Emit with sink_.on_event(...).
 }
 
 void MatchingEngine::on_cancel(const CancelOrder& /*cancel*/) {
-  // TODO(me)
+  // TODO
 }
 
 void MatchingEngine::on_modify(const ModifyOrder& /*modify*/) {
-  // TODO(me)
+  // TODO
 }
 
 }  // namespace lob::matching

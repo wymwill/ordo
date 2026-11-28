@@ -1,4 +1,4 @@
-// M1: one scenario per rule in src/matching/matching_engine.hpp, with the EXACT event sequence.
+// One scenario per rule in src/matching/matching_engine.hpp, with the EXACT event sequence.
 // Read the rule in the header, then the test. If you think a test is wrong, the header decides.
 
 #include <doctest/doctest.h>

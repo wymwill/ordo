@@ -3,23 +3,23 @@
 namespace lob::journal {
 
 JournalWriter::JournalWriter(const std::filesystem::path& /*path*/) {
-  // TODO(me) M5
+  // TODO
 }
 
 void JournalWriter::append(const matching::Command& /*command*/) {
-  // TODO(me) M5
+  // TODO
 }
 
 void JournalWriter::flush() {
-  // TODO(me) M5
+  // TODO
 }
 
 JournalReader::JournalReader(const std::filesystem::path& /*path*/) {
-  // TODO(me) M5
+  // TODO
 }
 
 std::optional<matching::Command> JournalReader::next() {
-  return std::nullopt;  // TODO(me) M5
+  return std::nullopt;  // TODO
 }
 
 }  // namespace lob::journal

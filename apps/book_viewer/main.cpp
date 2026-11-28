@@ -1,5 +1,5 @@
 // Prints a book's depth ladder, handy when debugging.
-// M0 placeholder.
+// Not implemented yet.
 #include <cstdio>
 
 int main() {

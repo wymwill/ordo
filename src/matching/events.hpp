@@ -76,7 +76,7 @@ using Event =
     std::variant<OrderAccepted, OrderRejected, Trade, OrderCancelled, OrderModified, LevelUpdate>;
 
 /// Where the engine sends events. A virtual call per event is the simple choice for now;
-/// measuring its cost against a template parameter is an M3 experiment.
+/// measuring its cost against a template parameter is a possible experiment.
 class EventSink {
  public:
   virtual ~EventSink() = default;

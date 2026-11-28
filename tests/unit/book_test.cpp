@@ -1,4 +1,4 @@
-// M1: OrderBook storage rules from src/book/order_book.hpp.
+// OrderBook storage rules from src/book/order_book.hpp.
 
 #include <doctest/doctest.h>
 

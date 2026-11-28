@@ -45,7 +45,7 @@ class MatchingEngine {
   ///   * FillOrKill        -> cannot happen (checked up front)
   ///
   /// After every command the book is NOT crossed: best bid < best ask whenever both exist.
-  /// Self-trades are allowed for now (prevention is an M9 stretch).
+  /// Self-trades are allowed for now (no self-trade prevention yet).
   void on_new(const NewOrder& order);
 
   /// CANCEL
@@ -73,7 +73,7 @@ class MatchingEngine {
 
  private:
   book::OrderBook book_;
-  [[maybe_unused]] EventSink& sink_;  // TODO(me): drop [[maybe_unused]] once used
+  [[maybe_unused]] EventSink& sink_;  // TODO: drop [[maybe_unused]] once used
 };
 
 }  // namespace lob::matching

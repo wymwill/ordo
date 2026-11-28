@@ -1,5 +1,5 @@
 #pragma once
-// TCP order-entry gateway (M7): sockets in, Commands out.
+// TCP order-entry gateway: sockets in, Commands out.
 
 #include <cstddef>
 #include <cstdint>

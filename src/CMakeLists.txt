@@ -1,5 +1,6 @@
-# One static library per module. Each links ONLY the modules below it
-# (see docs/architecture.md). Headers are included as "module/file.hpp".
+# One static library per module. Each links ONLY the modules below it:
+# core <- book <- matching <- risk/journal/protocol <- net; feed depends on book.
+# Headers are included as "module/file.hpp".
 
 add_library(lob_core STATIC core/clock.cpp)
 target_include_directories(lob_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

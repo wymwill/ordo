@@ -1,5 +1,5 @@
-// Benchmark harness: synthetic order flow, latency histogram, throughput (M2).
-// M0 placeholder.
+// Benchmark harness: synthetic order flow, latency histogram, throughput.
+// Not implemented yet.
 #include <cstdio>
 
 int main() {

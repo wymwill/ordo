@@ -1,4 +1,4 @@
-# Private notes: milestone guides and learning log, never committed
+# Local notes, not part of the repository
 notes/
 
 # Build output
@@ -22,3 +22,6 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+
+# Local assistant instructions
+CLAUDE.md

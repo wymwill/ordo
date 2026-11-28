@@ -1,5 +1,5 @@
 #pragma once
-// Timestamps for latency measurement. M2 may swap the implementation for a cycle counter
+// Timestamps for latency measurement. The benchmark may swap the implementation for a cycle counter
 // (rdtsc on x86, cntvct_el0 on arm64); callers only ever see now_ns().
 
 #include "core/types.hpp"

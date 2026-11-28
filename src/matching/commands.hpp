@@ -1,6 +1,6 @@
 #pragma once
 // Engine INPUTS. Everything that can change engine state is one of these commands, so the
-// journal (M5) only has to record a stream of Commands to reproduce state exactly.
+// journal only has to record a stream of Commands to reproduce state exactly.
 
 #include <cstdint>
 #include <variant>

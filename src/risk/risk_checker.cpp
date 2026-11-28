@@ -4,15 +4,15 @@ namespace lob::risk {
 
 RiskVerdict RiskChecker::check(const matching::NewOrder& /*order*/,
                                std::optional<Price> /*reference_price*/) const {
-  return RiskVerdict::Accept;  // TODO(me) M6
+  return RiskVerdict::Accept;  // TODO
 }
 
 void RiskChecker::on_fill(ClientId /*client*/, Side /*side*/, Qty /*qty*/) {
-  // TODO(me) M6
+  // TODO
 }
 
 std::int64_t RiskChecker::position(ClientId /*client*/) const {
-  return 0;  // TODO(me) M6
+  return 0;  // TODO
 }
 
 }  // namespace lob::risk

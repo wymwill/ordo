@@ -1,5 +1,5 @@
-// Matching engine process: gateway -> risk -> matching -> market data (M7/M8).
-// M0 placeholder.
+// Matching engine process: gateway -> risk -> matching -> market data.
+// Not implemented yet.
 #include <cstdio>
 
 int main() {

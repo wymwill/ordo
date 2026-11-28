@@ -1,5 +1,5 @@
 #pragma once
-// Append-only input journal (M5). Every Command is written BEFORE the engine applies it.
+// Append-only input journal. Every Command is written BEFORE the engine applies it.
 // After a crash, replaying the journal into a fresh engine must rebuild identical state.
 
 #include <filesystem>

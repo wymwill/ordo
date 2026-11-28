@@ -3,29 +3,40 @@
 *ordo* (Latin): order, rank, sequence. Every order book is a ranking, and price-time priority
 decides who is first in line.
 
-Ordo is a single-threaded C++20 price-time matching engine, proven against real NASDAQ order
-flow. Correctness is proven three ways: a differential test against a reference model, invariants checked after every operation, and an
-exact replay of real NASDAQ order books. Then it is made fast one measured change at a time.
+Ordo is a price-time priority matching engine in C++20. It maintains a limit order book for one
+instrument and matches incoming orders against it: limit, market, IOC and fill-or-kill orders,
+cancels, and modifies with standard queue-priority rules. Prices are integer ticks. The engine
+is deterministic: the same sequence of commands always produces the same sequence of events.
 
-> **Status:** M0 done (skeleton and interfaces). M1 (correct matching engine) in progress.
+> **Status:** under active development. The matching engine and its verification suite are
+> being implemented. Nothing below is claimed until it is marked done.
 
-## Results
+## Verification
 
-| Claim | Evidence | Status |
+| Check | What it shows | Status |
 |---|---|---|
-| Matches the spec on random order flow | 10M differential ops vs reference model, 0 mismatches | pending (M1) |
-| Rebuilds NASDAQ's book exactly | top-10 levels equal LOBSTER after every message | pending (M2) |
-| Reproduces NASDAQ's trades | every visible execution reproduced from real order flow | pending (M3) |
-| Latency | p50 / p99 / p99.9 per op on synthetic order flow | pending (M4-lite) |
-| Optimizations | before/after table per change | pending (M5) |
+| Differential test | engine and an independent reference model agree on every event and the full book, over millions of random commands with reproducible seeds | in progress |
+| Event ledger and invariants | volume is conserved and the book is internally consistent after every command (Debug builds) | in progress |
+| NASDAQ book replay | after every message of a real NASDAQ order flow sample (LOBSTER), the top levels of the book equal NASDAQ's | in progress |
+| Latency benchmark | p50 / p99 / p99.9 / max per operation and throughput, on synthetic order flow | planned |
 
-Every row links to a command that reproduces it. See [docs/verification.md](docs/verification.md).
+## Design
 
-## What works / not claimed
+```
+Command ──► MatchingEngine ──► Event
+                │ owns
+                ▼
+            OrderBook
+```
 
-* **Works:** build, CI, interfaces and specification.
-* **Not claimed:** anything in the table above that is not yet marked done. This is a learning
-  project, not a production venue.
+* **Commands in, events out.** New, cancel and modify commands go in; trades, book updates and
+  rejects come out through an `EventSink`. No clocks or randomness inside the engine, so any
+  run can be replayed exactly.
+* **The book is storage, not policy.** `OrderBook` stores resting orders and answers best price,
+  queue front and depth. Only the engine decides what trades, which lets the feed replay reuse
+  the same book to rebuild another venue's state.
+* **One-way dependencies,** enforced by CMake: `core ← book ← matching ← risk / journal /
+  protocol ← net`, with `feed` depending only on `book`.
 
 ## Build and test
 
@@ -48,35 +59,32 @@ Long differential run (any seed reproduces exactly):
 ./build/release/tests/test_differential --seed 1 --seeds 10 --ops 1000000
 ```
 
-## Roadmap
+## NASDAQ replay
 
-| Phase | Milestone | Proves |
-|---|---|---|
-| A: correct | M1 matching engine + differential tests | engine follows the spec |
-|  | M2 LOBSTER book replay | book bookkeeping equals NASDAQ's |
-|  | M3 LOBSTER engine replay | matching equals NASDAQ's |
-| B: fast | M4 benchmark harness | honest latency numbers |
-|  | M5 optimizations | each change measured, gates still green |
-|  | M6 ITCH full day | it scales to a real day |
-| C: service | M7 journal + recovery | deterministic, crash safe |
-|  | M8 gateway, risk, threads | tick-to-trade latency |
+Market data is never committed. LOBSTER sample files require a request on lobsterdata.com.
+Download a sample zip, then unpack and check it into the git-ignored `data/`:
+
+```bash
+tools/download_data.sh ~/Downloads/LOBSTER_SampleFile_AMZN_2012-06-21_10.zip
+```
+
+Replay one day, or every day in `data/lobster/`:
+
+```bash
+./build/release/apps/replay data/lobster/AMZN_2012-06-21_34200000_57600000_message_10.csv \
+                            data/lobster/AMZN_2012-06-21_34200000_57600000_orderbook_10.csv
+ctest --preset release -R golden_lobster
+```
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `src/core` | Vocabulary types (ticks, qty, ids, side), clock |
+| `src/core` | Vocabulary types (ticks, quantities, ids, side), clock |
 | `src/book` | Price levels, order storage, top-of-book and depth queries |
 | `src/matching` | Commands, events, matching rules |
-| `src/risk` | Pre-trade risk checks |
-| `src/journal` | Append-only input journal and recovery |
-| `src/protocol` | Binary order-entry messages |
-| `src/feed` | NASDAQ ITCH 5.0 and LOBSTER parsers |
-| `src/net` | TCP gateway, UDP publisher |
-| `apps/` | `exchange`, `replay`, `bench`, `book_viewer` |
+| `src/feed` | LOBSTER parser and replay into an order book |
+| `src/risk`, `src/journal`, `src/protocol`, `src/net` | Interfaces for pre-trade risk, an input journal, a binary protocol and networking (not implemented) |
+| `apps/` | `replay`, plus `exchange`, `bench`, `book_viewer` (not implemented) |
 | `tests/` | `unit/`, `randomized/` (differential), `support/` (ledger, printing), `golden/`, `fuzz/` |
-| `docs/` | Architecture, ADRs, verification, results |
-
-## Market data
-
-Never committed. Fetch with `tools/download_data.sh` (into the git-ignored `data/`).
+| `tools/` | Data preparation scripts |

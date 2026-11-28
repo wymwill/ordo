@@ -3,11 +3,11 @@
 namespace lob::net {
 
 TcpGateway::TcpGateway(std::uint16_t /*port*/, CommandSink& /*sink*/) {
-  // TODO(me) M7
+  // TODO
 }
 
 std::size_t TcpGateway::poll() {
-  return 0;  // TODO(me) M7
+  return 0;  // TODO
 }
 
 }  // namespace lob::net
