@@ -3,7 +3,7 @@
 namespace lob::feed {
 
 bool apply(const FeedEvent& /*event*/, book::OrderBook& /*book*/) {
-  return false;  // TODO(me) M4
+  return false;  // TODO
 }
 
 }  // namespace lob::feed

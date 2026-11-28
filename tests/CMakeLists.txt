@@ -15,7 +15,7 @@ endforeach()
 target_link_libraries(test_book PRIVATE lob_test_support)
 target_link_libraries(test_matching PRIVATE lob_test_support)
 
-# Differential test: engine vs reference model on random commands (see docs/verification.md).
+# Differential test: engine vs reference model on random commands.
 # CTest runs a short version; run the binary by hand for millions of ops.
 add_executable(test_differential
   randomized/differential_main.cpp
@@ -27,4 +27,11 @@ add_test(NAME test_differential
   COMMAND test_differential --seed 1 --seeds 2 --ops 5000
           --regressions ${CMAKE_CURRENT_SOURCE_DIR}/randomized/regression_seeds.txt)
 
-# golden/ (M2) and fuzz/ (M6) get targets when they get code.
+# Golden replay: every LOBSTER day in data/lobster/ through apps/replay.
+# Skipped (exit 77) when the data is not there, e.g. in CI.
+add_test(NAME golden_lobster
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/golden/run_golden.sh $<TARGET_FILE:replay>
+          ${PROJECT_SOURCE_DIR}/data/lobster)
+set_tests_properties(golden_lobster PROPERTIES SKIP_RETURN_CODE 77)
+
+# fuzz/ gets targets when it gets code.

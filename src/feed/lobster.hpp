@@ -14,7 +14,10 @@ namespace lob::feed {
 ///   Type 4 visible exec   -> FeedReduce{is_execution = true}
 ///   Type 5 hidden exec, 6 cross trade, 7 halt -> Ignored
 /// Price is dollars x 10000, already integer ticks. Direction 1 = Buy, -1 = Sell.
-/// Anything else (wrong field count, non-numeric, unknown type) -> Malformed.
+/// Time is not used by the book; it only has to be present.
+/// One trailing '\r' (Windows line ending) is ignored.
+/// Anything else (wrong field count, non-numeric or decimal Size/Price/OrderID, negative Size,
+/// direction other than 1/-1, unknown type) -> Malformed. `out` is only written on Ok.
 ParseStatus parse_lobster_line(std::string_view line, FeedEvent& out);
 
 }  // namespace lob::feed

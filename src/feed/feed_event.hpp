@@ -1,7 +1,7 @@
 #pragma once
 // Normalized book changes from an EXTERNAL venue's data (NASDAQ ITCH, LOBSTER).
 // That venue already did the matching, so a feed only tells us how its book changed; we
-// apply the changes to our own OrderBook and compare the result (M4 golden tests).
+// apply the changes to our own OrderBook and compare the result (golden replay).
 
 #include <cstdint>
 #include <variant>
@@ -45,9 +45,15 @@ enum class ParseStatus : std::uint8_t {
   Malformed,  ///< Could not be parsed; count it and continue.
 };
 
-/// Applies one event to `book` (Replace = remove old + add new at the back of the queue).
+/// Applies one event to `book`.
+///   Add     -> book.add (client = 0)
+///   Reduce  -> book.reduce; reducing by the full remaining qty removes the order
+///   Delete  -> book.remove
+///   Replace -> remove old, add new_id at the BACK of the queue at the new price/qty, on the
+///              old order's side
 /// Returns false and changes nothing if it is inconsistent with the book (unknown id,
-/// duplicate id, reduce larger than the remaining qty).
+/// duplicate id, zero qty, reduce larger than the remaining qty, Replace onto an id that is
+/// already resting).
 bool apply(const FeedEvent& event, book::OrderBook& book);
 
 }  // namespace lob::feed
