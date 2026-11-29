@@ -1,6 +1,5 @@
 #pragma once
-// Engine OUTPUTS. The engine reports everything that happened as a sequence of events;
-// market data, trade reports and tests are all built from this one stream.
+// Engine outputs.
 
 #include <cstdint>
 #include <variant>

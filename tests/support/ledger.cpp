@@ -36,7 +36,7 @@ const T* as(const Event& event) {
 
 }  // namespace
 
-// ---- live order bookkeeping --------------------------------------------------------------------
+// Live order bookkeeping
 
 const LedgerOrder* Ledger::find(OrderId id) const {
   const auto it = live_.find(id);
@@ -84,8 +84,7 @@ std::uint64_t Ledger::acceptable_qty(const Aggressor& a) const {
   return total;
 }
 
-// ---- entry point
-// ----------------------------------------------------------------------------------
+// Entry point
 
 std::string Ledger::check(const Command& command, std::span<const Event> events,
                           const book::OrderBook& book) {
@@ -127,8 +126,7 @@ std::string expect_reject(OrderId id, RejectReason reason, std::span<const Event
 
 }  // namespace
 
-// ---- new order
-// ---------------------------------------------------------------------------------------
+// New order
 
 std::string Ledger::process_new(const NewOrder& order, std::span<const Event> events) {
   std::optional<RejectReason> reason;
@@ -245,8 +243,7 @@ std::string Ledger::process_aggressor(Aggressor a, std::span<const Event> events
   return {};
 }
 
-// ---- cancel
-// ---------------------------------------------------------------------------------------
+// Cancel
 
 std::string Ledger::process_cancel(const CancelOrder& cancel, std::span<const Event> events) {
   const LedgerOrder* order = find(cancel.id);
@@ -267,8 +264,7 @@ std::string Ledger::process_cancel(const CancelOrder& cancel, std::span<const Ev
   return {};
 }
 
-// ---- modify
-// ---------------------------------------------------------------------------------------
+// Modify
 
 std::string Ledger::process_modify(const ModifyOrder& modify, std::span<const Event> events) {
   const LedgerOrder* order = find(modify.id);
@@ -315,8 +311,7 @@ std::string Ledger::process_modify(const ModifyOrder& modify, std::span<const Ev
                            events.subspan(1));
 }
 
-// ---- cross-checks
-// --------------------------------------------------------------------------------
+// Cross-checks
 
 std::string Ledger::check_level_updates(std::span<const Event> events, const LevelTotals& before,
                                         const LevelTotals& after) const {

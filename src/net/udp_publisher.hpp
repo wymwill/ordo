@@ -1,6 +1,5 @@
 #pragma once
-// UDP multicast market-data publisher. Every datagram carries a sequence number so
-// receivers can detect gaps and recover from a snapshot.
+// UDP multicast market-data publisher.
 
 #include <cstddef>
 #include <cstdint>

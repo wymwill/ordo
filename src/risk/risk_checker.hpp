@@ -1,6 +1,5 @@
 #pragma once
-// Pre-trade risk: runs on every NewOrder BEFORE it reaches the engine. It must be cheap,
-// because it sits on the critical path of every order; the benchmark measures exactly how cheap.
+// Pre-trade risk checks, applied to every NewOrder before it reaches the engine.
 
 #include <cstdint>
 #include <optional>
@@ -44,8 +43,7 @@ class RiskChecker {
   [[nodiscard]] std::int64_t position(ClientId client) const;
 
  private:
-  [[maybe_unused]] RiskLimits limits_;  // TODO: drop [[maybe_unused]] once used
-  // TODO: per-client positions.
+  [[maybe_unused]] RiskLimits limits_;
 };
 
 }  // namespace lob::risk

@@ -18,9 +18,8 @@ TEST_CASE("feed: FeedEvent holds each kind of book change") {
   CHECK(std::holds_alternative<FeedDelete>(event));
 }
 
-// ---- parse_lobster_line ---------------------------------------------------------------------
+// parse_lobster_line
 // Lines follow the LOBSTER message format: Time,Type,OrderID,Size,Price,Direction.
-// TODO: add a few lines copied verbatim from a real sample file.
 
 TEST_SUITE("feed: parse_lobster_line") {
   TEST_CASE("type 1 submit is an add, price stays in integer ticks") {
@@ -111,8 +110,7 @@ TEST_SUITE("feed: parse_lobster_line") {
   }
 }
 
-// ---- apply -----------------------------------------------------------------------------------
-// These also exercise OrderBook.
+// apply
 
 namespace {
 constexpr OrderId kA = 1;

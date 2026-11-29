@@ -1,13 +1,9 @@
-// Golden replay: applies a LOBSTER message file to an OrderBook and, after EVERY message,
-// compares our top levels with the matching row of LOBSTER's orderbook file.
+// Replays a LOBSTER message file into an OrderBook and compares the book with LOBSTER's
+// orderbook file after every message.
 //
 //   replay <message.csv> <orderbook.csv> [--keep-going] [--report N]
 //
-// Strict on purpose: a malformed message or an apply() that returns false counts as a
-// mismatch, and nothing is skipped silently. By default it stops at the first mismatch and
-// prints the message and both books side by side.
-//
-// Exit code: 0 = every row matched, 1 = mismatches, 2 = usage or I/O error.
+// Exit code: 0 = every row matched, 1 = mismatch, 2 = usage or I/O error.
 
 #include <charconv>
 #include <chrono>
@@ -73,7 +69,7 @@ bool parse_golden_row(std::string_view line, GoldenRow& row) {
 
 bool level_matches(const GoldenLevel& want, const std::vector<LevelView>& ours, std::size_t n,
                    std::size_t i) {
-  if (want.size == 0) return i >= n;  // LOBSTER shows an empty level: we must have none either
+  if (want.size == 0) return i >= n;
   return i < n && ours[i].price == want.price &&
          ours[i].total_qty == static_cast<std::uint64_t>(want.size);
 }
@@ -117,7 +113,7 @@ struct Options {
   const char* message_path = nullptr;
   const char* orderbook_path = nullptr;
   bool keep_going = false;
-  long report = 10;  // how many mismatches to print in --keep-going mode
+  long report = 10;
 };
 
 bool parse_args(int argc, char** argv, Options& opt) {

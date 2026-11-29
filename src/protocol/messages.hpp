@@ -1,9 +1,5 @@
 #pragma once
-// Our binary wire format for order entry (client -> exchange).
-//
-// Rules: fixed-size little-endian messages, each starting with MsgHeader; explicit reserved
-// bytes so there is no compiler padding; trivially copyable so they can be memcpy'd.
-// Market-data messages (exchange -> clients) are added later.
+// Binary order-entry messages: fixed size, little-endian, no padding, trivially copyable.
 
 #include <cstdint>
 #include <type_traits>

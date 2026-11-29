@@ -1,6 +1,5 @@
 #pragma once
-// Engine INPUTS. Everything that can change engine state is one of these commands, so the
-// journal only has to record a stream of Commands to reproduce state exactly.
+// Engine inputs.
 
 #include <cstdint>
 #include <variant>

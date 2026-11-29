@@ -8,8 +8,9 @@ instrument and matches incoming orders against it: limit, market, IOC and fill-o
 cancels, and modifies with standard queue-priority rules. Prices are integer ticks. The engine
 is deterministic: the same sequence of commands always produces the same sequence of events.
 
-> **Status:** under active development. The matching engine and its verification suite are
-> being implemented. Nothing below is claimed until it is marked done.
+> **Status:** under active development. The order book and matching engine are implemented
+> and pass their scenario tests; the verification below is in progress. Nothing is claimed
+> until it is marked done.
 
 ## Verification
 

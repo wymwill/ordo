@@ -1,14 +1,6 @@
 #pragma once
-// The REFERENCE MODEL: the simplest possible correct implementation of the rules in
-// src/matching/matching_engine.hpp. It exists only to be compared against MatchingEngine.
-//
-// Write it for obviousness, not speed:
-//  * one std::map<Price, std::deque<book::RestingOrder>> per side
-//    (bids iterated from the highest price, asks from the lowest)
-//  * find an order by id with a plain linear search: O(n) is fine here
-//  * no clever sharing with MatchingEngine. If both share code, a bug in it hides in both.
-//
-// When the two disagree, either one can be wrong: the spec in matching_engine.hpp decides.
+// Straightforward implementation of the rules in matching_engine.hpp, used only as an
+// independent oracle for the differential test. Favors clarity over speed.
 
 #include <cstddef>
 #include <span>
@@ -31,8 +23,8 @@ class ReferenceEngine {
   [[nodiscard]] std::size_t order_count() const;
 
  private:
-  [[maybe_unused]] matching::EventSink& sink_;  // TODO: drop [[maybe_unused]] once used
-  // TODO: std::map + std::deque per side
+  [[maybe_unused]] matching::EventSink& sink_;
+  // TODO: implement
 };
 
 }  // namespace lob::testing

@@ -1,7 +1,5 @@
 #pragma once
-// Normalized book changes from an EXTERNAL venue's data (NASDAQ ITCH, LOBSTER).
-// That venue already did the matching, so a feed only tells us how its book changed; we
-// apply the changes to our own OrderBook and compare the result (golden replay).
+// Normalized book changes from an external venue's data (LOBSTER, ITCH).
 
 #include <cstdint>
 #include <variant>
