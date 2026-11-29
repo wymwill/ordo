@@ -1,8 +1,5 @@
 # Ordo
 
-*ordo* (Latin): order, rank, sequence. Every order book is a ranking, and price-time priority
-decides who is first in line.
-
 Ordo is a price-time priority matching engine in C++20. It maintains a limit order book for one
 instrument and matches incoming orders against it: limit, market, IOC and fill-or-kill orders,
 cancels, and modifies with standard queue-priority rules. Prices are integer ticks. The engine
