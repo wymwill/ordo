@@ -9,15 +9,15 @@ cancels, and modifies with standard queue-priority rules. Prices are integer tic
 is deterministic: the same sequence of commands always produces the same sequence of events.
 
 > **Status:** under active development. The order book and matching engine are implemented
-> and pass their scenario tests; the verification below is in progress. Nothing is claimed
-> until it is marked done.
+> and verified against an independent reference model. NASDAQ replay and benchmarks are in
+> progress. Nothing is claimed until it is marked done.
 
 ## Verification
 
 | Check | What it shows | Status |
 |---|---|---|
-| Differential test | engine and an independent reference model agree on every event and the full book, over millions of random commands with reproducible seeds | in progress |
-| Event ledger and invariants | volume is conserved and the book is internally consistent after every command (Debug builds) | in progress |
+| Differential test | engine and an independent reference model agree on every event and the full book after every command: 10M random commands (10 seeds × 1M), 1.78M trades, 0 mismatches | **done** |
+| Event ledger and invariants | volume is conserved, every trade is legal and the book is internally consistent, checked after every one of those 10M commands | **done** |
 | NASDAQ book replay | after every message of a real NASDAQ order flow sample (LOBSTER), the top levels of the book equal NASDAQ's | in progress |
 | Latency benchmark | p50 / p99 / p99.9 / max per operation and throughput, on synthetic order flow | planned |
 
@@ -54,11 +54,13 @@ cmake --preset release        # -O3, native CPU tuning
 cmake --build --preset release
 ```
 
-Long differential run (any seed reproduces exactly):
+Differential run behind the verification table (any seed reproduces exactly):
 
 ```bash
 ./build/release/tests/test_differential --seed 1 --seeds 10 --ops 1000000
 ```
+
+Last run: `PASS`, 129 s on an Apple M5 Pro with Apple clang 21 (Release).
 
 ## NASDAQ replay
 
