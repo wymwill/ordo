@@ -9,8 +9,8 @@ cancels, and modifies with standard queue-priority rules. Prices are integer tic
 is deterministic: the same sequence of commands always produces the same sequence of events.
 
 > **Status:** under active development. The order book and matching engine are implemented,
-> verified against an independent reference model and against real NASDAQ order flow.
-> Benchmarks are in progress. Nothing is claimed until it is marked done.
+> verified against an independent reference model and against real NASDAQ order flow, and
+> benchmarked. Hot-path optimizations are next. Nothing is claimed until it is marked done.
 
 ## Verification
 
@@ -19,7 +19,7 @@ is deterministic: the same sequence of commands always produces the same sequenc
 | Differential test | engine and an independent reference model agree on every event and the full book after every command: 10M random commands (10 seeds × 1M), 1.78M trades, 0 mismatches | **done** |
 | Event ledger and invariants | volume is conserved, every trade is legal and the book is internally consistent, checked after every one of those 10M commands | **done** |
 | NASDAQ book replay | all 10 levels of both sides equal NASDAQ's after every message: **2,110,860 messages, 100% match** across AAPL, AMZN, GOOG, INTC and MSFT (LOBSTER, 21 June 2012) | **done** |
-| Latency benchmark | p50 / p99 / p99.9 / max per operation and throughput, on synthetic order flow | planned |
+| Latency benchmark | per-command latency and throughput on 1M synthetic commands: **65 ns per command (15.4M/s), p99 209 ns** | **done** (baseline) |
 
 ## Design
 
@@ -61,6 +61,35 @@ Differential run behind the verification table (any seed reproduces exactly):
 ```
 
 Last run: `PASS`, 129 s on an Apple M5 Pro with Apple clang 21 (Release).
+
+## Performance
+
+Baseline on an Apple M5 Pro (Apple clang 21, Release), 1M synthetic commands after 200k
+warm-up, single thread. Full output: [benchmarks/results](benchmarks/results).
+
+| Command | Share | p50 | p90 | p99 | p99.9 | Heap allocs |
+|---|---:|---:|---:|---:|---:|---:|
+| New order, rests | 44% | 42 ns | 83 ns | 125 ns | 1.2 µs | 1.65 |
+| New order, trades | 9% | 83 ns | 208 ns | 667 ns | 1.3 µs | 0.06 |
+| Cancel | 26% | 42 ns | 83 ns | 84 ns | 1.3 µs | 0 |
+| Modify | 16% | 83 ns | 125 ns | 209 ns | 1.3 µs | 1.01 |
+| **All** | 100% | **42 ns** | **84 ns** | **209 ns** | **1.25 µs** | **0.89** |
+
+**Throughput: 65 ns per command, 15.4M commands/s** (median of 5 batches; two runs agree within 2%).
+
+```bash
+./build/release/apps/bench --out benchmarks/results/run.md
+```
+
+* The macOS clock ticks every ~42 ns (24 MHz), so per-command percentiles are multiples of it and
+  include one clock read (~21 ns). The throughput figure is a batch timing and is unaffected.
+* The p99.9 of about 1.2 µs is the same for every command type, which points at the OS (interrupts,
+  scheduling) rather than the engine. macOS cannot pin threads; Linux numbers on an isolated
+  core are planned.
+* This measures service time of a single-threaded engine called in a loop: there is no queue, so
+  coordinated omission does not apply.
+* Heap allocations come from the node-based baseline containers (`std::map`, `std::list`,
+  `std::unordered_map`). Removing them is the next step.
 
 ## NASDAQ replay
 
