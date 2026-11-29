@@ -7,6 +7,7 @@
 #include "feed/feed_event.hpp"
 #include "feed/itch.hpp"
 #include "feed/lobster.hpp"
+#include "feed/lobster_book.hpp"
 
 using namespace lob;
 using namespace lob::feed;
@@ -200,5 +201,92 @@ TEST_SUITE("feed: apply") {
     CHECK_FALSE(apply(FeedReplace{.old_id = kA, .new_id = kB, .price = 98, .qty = 1}, b));
     CHECK(b.find(kA)->qty == 5);
     CHECK(b.find(kB)->price == 99);
+  }
+}
+
+// LobsterBook
+
+namespace {
+using lob::feed::LobsterBook;
+using lob::feed::SnapshotLevel;
+
+std::array<SnapshotLevel, 2> two(SnapshotLevel a, SnapshotLevel b) { return {a, b}; }
+}  // namespace
+
+TEST_SUITE("feed: LobsterBook") {
+  TEST_CASE("start seeds one placeholder per visible level") {
+    LobsterBook lb;
+    const auto asks = two({101, 30}, {102, 40});
+    const auto bids = two({100, 50}, {0, 0});
+    REQUIRE(lb.start(asks, bids, nullptr));
+    CHECK(lb.book().level_qty(Side::Sell, 101) == 30);
+    CHECK(lb.book().level_qty(Side::Sell, 102) == 40);
+    CHECK(lb.book().level_qty(Side::Buy, 100) == 50);
+    CHECK(lb.book().order_count() == 3);
+  }
+
+  TEST_CASE("a first add is carved out of its level's placeholder") {
+    LobsterBook lb;
+    const auto asks = two({101, 30}, {0, 0});
+    const auto bids = two({100, 50}, {0, 0});
+    const FeedEvent first = FeedAdd{.id = 7, .side = Side::Buy, .price = 100, .qty = 20};
+    REQUIRE(lb.start(asks, bids, &first));
+    CHECK(lb.book().level_qty(Side::Buy, 100) == 50);
+    REQUIRE(lb.book().find(7) != nullptr);
+    CHECK(lb.book().find(7)->qty == 20);
+    REQUIRE(lb.apply(FeedDelete{.id = 7, .qty = 20, .side = Side::Buy, .price = 100}));
+    CHECK(lb.book().level_qty(Side::Buy, 100) == 30);
+  }
+
+  TEST_CASE("messages for orders that predate the file reduce the placeholder") {
+    LobsterBook lb;
+    const auto asks = two({101, 30}, {0, 0});
+    const auto bids = two({100, 50}, {0, 0});
+    REQUIRE(lb.start(asks, bids, nullptr));
+    REQUIRE(lb.apply(
+        FeedReduce{.id = 999, .qty = 10, .is_execution = true, .side = Side::Sell, .price = 101}));
+    CHECK(lb.book().level_qty(Side::Sell, 101) == 20);
+    REQUIRE(lb.apply(FeedDelete{.id = 998, .qty = 20, .side = Side::Sell, .price = 101}));
+    CHECK_FALSE(lb.book().best_price(Side::Sell).has_value());
+    CHECK(lb.placeholder_hits() == 2);
+    CHECK(lb.untracked() == 0);
+  }
+
+  TEST_CASE("a level that rises into view is reset to the snapshot, visible ones are not") {
+    LobsterBook lb;
+    const auto prev_asks = two({101, 30}, {102, 40});  // full window: depth beyond is unseen
+    const auto bids = two({100, 50}, {0, 0});
+    REQUIRE(lb.start(prev_asks, bids, nullptr));
+    // Best ask trades away; 105 (never seen) becomes the second level.
+    REQUIRE(lb.apply(FeedDelete{.id = 1, .qty = 30, .side = Side::Sell, .price = 101}));
+    const auto cur_asks = two({102, 40}, {105, 70});
+    CHECK(lb.sync_revealed(prev_asks, bids, cur_asks, bids) == 1);
+    CHECK(lb.book().level_qty(Side::Sell, 105) == 70);
+    CHECK(lb.book().level_qty(Side::Sell, 102) == 40);
+    CHECK(lb.revealed_levels() == 1);
+  }
+
+  TEST_CASE("sync never touches a level that was already visible") {
+    LobsterBook lb;
+    const auto asks = two({101, 30}, {102, 40});
+    const auto bids = two({100, 50}, {0, 0});
+    REQUIRE(lb.start(asks, bids, nullptr));
+    const auto wrong = two({101, 31}, {102, 40});  // a real mismatch must stay visible
+    CHECK(lb.sync_revealed(asks, bids, wrong, bids) == 0);
+    CHECK(lb.book().level_qty(Side::Sell, 101) == 30);
+  }
+
+  TEST_CASE("quantity misattributed while out of view is taken from the same level") {
+    LobsterBook lb;
+    const auto asks = two({101, 10}, {0, 0});
+    const auto bids = two({100, 50}, {0, 0});
+    REQUIRE(lb.start(asks, bids, nullptr));
+    REQUIRE(lb.apply(FeedAdd{.id = 1, .side = Side::Sell, .price = 101, .qty = 5}));
+    REQUIRE(lb.apply(FeedAdd{.id = 2, .side = Side::Sell, .price = 101, .qty = 5}));
+    // Order 2 is dropped by mistake; later a message names it.
+    REQUIRE(lb.apply(FeedDelete{.id = 2, .qty = 5, .side = Side::Sell, .price = 101}));
+    REQUIRE(lb.apply(FeedDelete{.id = 2, .qty = 5, .side = Side::Sell, .price = 101}));
+    CHECK(lb.book().level_qty(Side::Sell, 101) == 10);
+    CHECK(lb.untracked() == 0);
   }
 }

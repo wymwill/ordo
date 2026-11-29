@@ -21,10 +21,15 @@ struct FeedReduce {
   OrderId id{};
   Qty qty{};  ///< Amount removed (not the new remaining qty).
   bool is_execution{};
+  Side side{};    ///< Side of the order, when the source provides it (LOBSTER); else Buy.
+  Price price{};  ///< Price of the order, when the source provides it (LOBSTER); else 0.
 };
 
 struct FeedDelete {
   OrderId id{};
+  Qty qty{};      ///< Remaining qty deleted, when the source provides it (LOBSTER); else 0.
+  Side side{};    ///< As in FeedReduce.
+  Price price{};  ///< As in FeedReduce.
 };
 
 /// ITCH "U": the old order is gone and a new one takes its place (loses priority).

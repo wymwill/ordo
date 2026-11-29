@@ -54,13 +54,13 @@ ParseStatus parse_lobster_line(std::string_view line, FeedEvent& out) {
       out = FeedAdd{.id = id, .side = side, .price = price, .qty = size};
       return ParseStatus::Ok;
     case 2:
-      out = FeedReduce{.id = id, .qty = size, .is_execution = false};
+      out = FeedReduce{.id = id, .qty = size, .is_execution = false, .side = side, .price = price};
       return ParseStatus::Ok;
     case 3:
-      out = FeedDelete{.id = id};
+      out = FeedDelete{.id = id, .qty = size, .side = side, .price = price};
       return ParseStatus::Ok;
     case 4:
-      out = FeedReduce{.id = id, .qty = size, .is_execution = true};
+      out = FeedReduce{.id = id, .qty = size, .is_execution = true, .side = side, .price = price};
       return ParseStatus::Ok;
     case 5:
     case 6:

@@ -19,6 +19,7 @@
 #include "book/order_book.hpp"
 #include "feed/feed_event.hpp"
 #include "feed/lobster.hpp"
+#include "feed/lobster_book.hpp"
 
 namespace {
 
@@ -28,10 +29,7 @@ using lob::book::LevelView;
 using lob::book::OrderBook;
 
 /// One level of one side as LOBSTER prints it. size == 0 means "no level here".
-struct GoldenLevel {
-  Price price{};
-  std::int64_t size{};
-};
+using GoldenLevel = lob::feed::SnapshotLevel;
 
 /// One orderbook row: AskPrice1,AskSize1,BidPrice1,BidSize1,AskPrice2,...
 struct GoldenRow {
@@ -61,8 +59,9 @@ bool parse_golden_row(std::string_view line, GoldenRow& row) {
   row.asks.resize(levels);
   row.bids.resize(levels);
   for (std::size_t i = 0; i < levels; ++i) {
-    row.asks[i] = {fields[4 * i], fields[4 * i + 1]};
-    row.bids[i] = {fields[4 * i + 2], fields[4 * i + 3]};
+    if (fields[4 * i + 1] < 0 || fields[4 * i + 3] < 0) return false;
+    row.asks[i] = {fields[4 * i], static_cast<std::uint64_t>(fields[4 * i + 1])};
+    row.bids[i] = {fields[4 * i + 2], static_cast<std::uint64_t>(fields[4 * i + 3])};
   }
   return true;
 }
@@ -70,8 +69,7 @@ bool parse_golden_row(std::string_view line, GoldenRow& row) {
 bool level_matches(const GoldenLevel& want, const std::vector<LevelView>& ours, std::size_t n,
                    std::size_t i) {
   if (want.size == 0) return i >= n;
-  return i < n && ours[i].price == want.price &&
-         ours[i].total_qty == static_cast<std::uint64_t>(want.size);
+  return i < n && ours[i].price == want.price && ours[i].total_qty == want.size;
 }
 
 void print_cell(const std::vector<LevelView>& ours, std::size_t n, std::size_t i) {
@@ -86,7 +84,7 @@ void print_golden_cell(const GoldenLevel& g) {
   if (g.size == 0) {
     std::printf(" %12s   %-8s", "-", "");
   } else {
-    std::printf(" %12" PRId64 " x %-8" PRId64, g.price, g.size);
+    std::printf(" %12" PRId64 " x %-8" PRIu64, g.price, g.size);
   }
 }
 
@@ -150,8 +148,10 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  OrderBook book;
+  lob::feed::LobsterBook lobster;
+  const OrderBook& book = lobster.book();
   GoldenRow want;
+  GoldenRow prev;
   std::vector<LevelView> asks;
   std::vector<LevelView> bids;
   std::string msg_line;
@@ -186,21 +186,34 @@ int main(int argc, char** argv) {
 
     const char* reason = nullptr;
     lob::feed::FeedEvent event;
-    switch (lob::feed::parse_lobster_line(msg_line, event)) {
+    const lob::feed::ParseStatus status = lob::feed::parse_lobster_line(msg_line, event);
+    if (rows == 1) {
+      // Seed the orders that predate the file from row 1 (see lobster_book.hpp).
+      const bool ok = status == lob::feed::ParseStatus::Ok;
+      if (!lobster.start(want.asks, want.bids, ok ? &event : nullptr)) {
+        ++rejected;
+        reason = "could not seed the starting book from row 1";
+      }
+    }
+    switch (rows == 1 && status == lob::feed::ParseStatus::Ok ? lob::feed::ParseStatus::Ignored
+                                                              : status) {
       case lob::feed::ParseStatus::Ok:
-        if (!lob::feed::apply(event, book)) {
+        if (!lobster.apply(event)) {
           ++rejected;
           reason = "apply() rejected the message";
         }
         break;
       case lob::feed::ParseStatus::Ignored:
-        ++ignored;
+        if (status == lob::feed::ParseStatus::Ignored) ++ignored;
         break;
       case lob::feed::ParseStatus::Malformed:
         ++malformed;
         reason = "parse_lobster_line() says malformed";
         break;
     }
+
+    if (rows > 1) lobster.sync_revealed(prev.asks, prev.bids, want.asks, want.bids);
+    prev = want;
 
     asks.resize(want.asks.size());
     bids.resize(want.bids.size());
@@ -240,5 +253,8 @@ int main(int argc, char** argv) {
               "  levels %zu  %.2fs%s\n",
               rows, matched, pct, mismatched, ignored, malformed, rejected, want.asks.size(),
               elapsed.count(), opt.keep_going ? "" : (mismatched ? "  (stopped early)" : ""));
+  std::printf("unseen orders: %" PRIu64 " messages matched to seeded or revealed levels, %" PRIu64
+              " untracked; levels revealed from beyond the window: %" PRIu64 "\n",
+              lobster.placeholder_hits(), lobster.untracked(), lobster.revealed_levels());
   return (mismatched == 0 && !length_mismatch && rows > 0) ? 0 : 1;
 }
