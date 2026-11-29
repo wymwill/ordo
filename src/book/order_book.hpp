@@ -85,6 +85,16 @@ class OrderBook {
     });
   }
 
+  /// Calls fn(const RestingOrder&) for each order at (side, price), oldest first.
+  template <class Fn>
+  void for_each_order(Side side, Price price, Fn&& fn) const {
+    on_side(side, [&](const auto& levels) {
+      const auto found = levels.find(price);
+      if (found == levels.end()) return;
+      for (const RestingOrder& order : found->second.orders) fn(order);
+    });
+  }
+
   /// Number of resting orders on both sides.
   [[nodiscard]] std::size_t order_count() const;
 

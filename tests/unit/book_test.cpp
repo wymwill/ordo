@@ -202,6 +202,19 @@ TEST_SUITE("book") {
     CHECK(book.level_qty(Side::Sell, 100) == 0);
   }
 
+  TEST_CASE("for_each_order lists one level oldest first") {
+    OrderBook book;
+    REQUIRE(book.add(order(1, Side::Buy, 1, 100)));
+    REQUIRE(book.add(order(2, Side::Buy, 2, 99)));
+    REQUIRE(book.add(order(3, Side::Buy, 3, 100)));
+    std::vector<lob::OrderId> ids;
+    book.for_each_order(Side::Buy, 100, [&](const RestingOrder& o) { ids.push_back(o.id); });
+    CHECK(ids == std::vector<lob::OrderId>{1, 3});
+    ids.clear();
+    book.for_each_order(Side::Sell, 100, [&](const RestingOrder& o) { ids.push_back(o.id); });
+    CHECK(ids.empty());
+  }
+
   TEST_CASE("for_each_level walks best first and stops when told") {
     OrderBook book;
     REQUIRE(book.add(order(1, Side::Sell, 1, 103)));

@@ -8,9 +8,9 @@ instrument and matches incoming orders against it: limit, market, IOC and fill-o
 cancels, and modifies with standard queue-priority rules. Prices are integer ticks. The engine
 is deterministic: the same sequence of commands always produces the same sequence of events.
 
-> **Status:** under active development. The order book and matching engine are implemented
-> and verified against an independent reference model. NASDAQ replay and benchmarks are in
-> progress. Nothing is claimed until it is marked done.
+> **Status:** under active development. The order book and matching engine are implemented,
+> verified against an independent reference model and against real NASDAQ order flow.
+> Benchmarks are in progress. Nothing is claimed until it is marked done.
 
 ## Verification
 
@@ -18,7 +18,7 @@ is deterministic: the same sequence of commands always produces the same sequenc
 |---|---|---|
 | Differential test | engine and an independent reference model agree on every event and the full book after every command: 10M random commands (10 seeds × 1M), 1.78M trades, 0 mismatches | **done** |
 | Event ledger and invariants | volume is conserved, every trade is legal and the book is internally consistent, checked after every one of those 10M commands | **done** |
-| NASDAQ book replay | after every message of a real NASDAQ order flow sample (LOBSTER), the top levels of the book equal NASDAQ's | in progress |
+| NASDAQ book replay | all 10 levels of both sides equal NASDAQ's after every message: **2,110,860 messages, 100% match** across AAPL, AMZN, GOOG, INTC and MSFT (LOBSTER, 21 June 2012) | **done** |
 | Latency benchmark | p50 / p99 / p99.9 / max per operation and throughput, on synthetic order flow | planned |
 
 ## Design
@@ -70,6 +70,16 @@ Download a sample zip, then unpack and check it into the git-ignored `data/`:
 ```bash
 tools/download_data.sh ~/Downloads/LOBSTER_SampleFile_AMZN_2012-06-21_10.zip
 ```
+
+How the replay handles what the data does not show:
+
+* **Orders from before the file.** A file starts at the open with orders already resting. They are
+  seeded from the first orderbook row, one placeholder per level, and messages that name them
+  reduce that placeholder.
+* **Depth beyond 10 levels.** LOBSTER's message file only contains events inside the requested
+  10 levels. When a level rises into view from beyond them, only that level is reset to the
+  snapshot, and every reset is counted (42,855 over the five days). Levels that were already
+  visible are never adjusted, so every comparison of them is a real check.
 
 Replay one day, or every day in `data/lobster/`:
 
