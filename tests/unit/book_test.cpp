@@ -1,8 +1,9 @@
-// OrderBook storage rules from src/book/order_book.hpp.
+// OrderBook behavior as specified in order_book.hpp.
 
 #include <doctest/doctest.h>
 
 #include <array>
+#include <vector>
 
 #include "book/order_book.hpp"
 #include "printing.hpp"
@@ -188,5 +189,29 @@ TEST_SUITE("book") {
     CHECK_FALSE(book.reduce(1, 0));
     CHECK_FALSE(book.reduce(1, 11));
     CHECK(book.find(1)->qty == 10);
+  }
+
+  TEST_CASE("level_qty reports one level by price, 0 if absent") {
+    OrderBook book;
+    REQUIRE(book.add(order(1, Side::Buy, 10, 100)));
+    REQUIRE(book.add(order(2, Side::Buy, 5, 100)));
+    REQUIRE(book.add(order(3, Side::Buy, 7, 98)));
+    CHECK(book.level_qty(Side::Buy, 100) == 15);
+    CHECK(book.level_qty(Side::Buy, 98) == 7);
+    CHECK(book.level_qty(Side::Buy, 99) == 0);
+    CHECK(book.level_qty(Side::Sell, 100) == 0);
+  }
+
+  TEST_CASE("for_each_level walks best first and stops when told") {
+    OrderBook book;
+    REQUIRE(book.add(order(1, Side::Sell, 1, 103)));
+    REQUIRE(book.add(order(2, Side::Sell, 2, 101)));
+    REQUIRE(book.add(order(3, Side::Sell, 3, 102)));
+    std::vector<lob::Price> seen;
+    book.for_each_level(Side::Sell, [&](const LevelView& lv) {
+      seen.push_back(lv.price);
+      return seen.size() < 2;
+    });
+    CHECK(seen == std::vector<lob::Price>{101, 102});
   }
 }

@@ -1,8 +1,6 @@
 #pragma once
-// Applies Commands to one OrderBook under price-time priority and emits Events.
-//
-// The engine is the ONLY writer of its book, and its output depends only on the order of the
-// commands it receives (no clocks, no randomness). That is what makes replay deterministic.
+// Price-time priority matching for one instrument. Deterministic: output depends only on the
+// sequence of commands.
 
 #include "book/order_book.hpp"
 #include "matching/commands.hpp"
@@ -72,8 +70,13 @@ class MatchingEngine {
   [[nodiscard]] bool is_crossed() const;
 
  private:
+  /// The matching loop shared by on_new and the priority-losing branch of on_modify: trade
+  /// against the opposite side while prices are acceptable, then rest, cancel or drop the
+  /// remainder according to `type`. Emits Trade / LevelUpdate / OrderCancelled as specified.
+  void match_and_rest(OrderId id, ClientId client, Side side, OrderType type, Price price, Qty qty);
+
   book::OrderBook book_;
-  [[maybe_unused]] EventSink& sink_;  // TODO: drop [[maybe_unused]] once used
+  EventSink& sink_;
 };
 
 }  // namespace lob::matching
