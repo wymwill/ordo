@@ -88,6 +88,21 @@ warm-up, single thread. Full output: [benchmarks/results](benchmarks/results).
 * Heap allocations come from the node-based baseline containers (`std::map`, `std::list`,
   `std::unordered_map`). Removing them is the next step.
 
+### Before / after
+
+Each change is measured against its base on the same machine, binaries run interleaved.
+Throughput is ns per command (fastest of 11 runs; the median is in the results file).
+
+| Change | Before | After | Allocs/op | Results |
+|---|---:|---:|---:|---|
+| Price ladder replaces `std::map` levels | 39.8 ns | 37.9 ns | 0.89 → 0.87 | [2026-11-30](benchmarks/results/2026-11-30-price-ladder-apple-m5-pro.md) |
+
+The price ladder keeps each side's levels in a contiguous array indexed by price offset, with an
+occupancy bitmap to find the next level and an ordered overflow for far-away quotes. The flow
+here uses about 17 price levels per side, so the `std::map` it replaces was already shallow and
+cache-resident: the gain is small (about 5%), and the runs were taken on a machine with
+background load.
+
 ## NASDAQ replay
 
 Market data is never committed. LOBSTER sample files require a request on lobsterdata.com.

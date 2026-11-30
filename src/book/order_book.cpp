@@ -8,7 +8,7 @@ bool OrderBook::add(const RestingOrder& order) {
   if (order.qty == 0 || index_.contains(order.id)) return false;
 
   const auto it = on_side(order.side, [&](auto& levels) {
-    Level& level = levels[order.price];
+    Level& level = levels.get_or_create(order.price);
     level.orders.push_back(order);
     level.total_qty += order.qty;
     return std::prev(level.orders.end());
@@ -23,11 +23,10 @@ bool OrderBook::remove(OrderId id) {
   const Locator loc = found->second;
 
   on_side(loc.side, [&](auto& levels) {
-    const auto level_it = levels.find(loc.price);
-    Level& level = level_it->second;
+    Level& level = *levels.find(loc.price);
     level.total_qty -= loc.it->qty;
     level.orders.erase(loc.it);
-    if (level.orders.empty()) levels.erase(level_it);
+    if (level.orders.empty()) levels.erase(loc.price);
   });
   index_.erase(found);
   return true;
@@ -41,7 +40,7 @@ bool OrderBook::reduce(OrderId id, Qty by) {
   if (by == loc.it->qty) return remove(id);
 
   loc.it->qty -= by;
-  on_side(loc.side, [&](auto& levels) { levels.find(loc.price)->second.total_qty -= by; });
+  on_side(loc.side, [&](auto& levels) { levels.find(loc.price)->total_qty -= by; });
   return true;
 }
 
@@ -53,34 +52,35 @@ const RestingOrder* OrderBook::find(OrderId id) const {
 std::optional<Price> OrderBook::best_price(Side side) const {
   return on_side(side, [](const auto& levels) -> std::optional<Price> {
     if (levels.empty()) return std::nullopt;
-    return levels.begin()->first;
+    return levels.best_price();
   });
 }
 
 const RestingOrder* OrderBook::front(Side side) const {
   return on_side(side, [](const auto& levels) -> const RestingOrder* {
     if (levels.empty()) return nullptr;
-    return &levels.begin()->second.orders.front();
+    return &levels.best_level().orders.front();
   });
 }
 
 std::size_t OrderBook::depth(Side side, std::span<LevelView> out) const {
   return on_side(side, [&](const auto& levels) {
     std::size_t n = 0;
-    for (const auto& [price, level] : levels) {
-      if (n == out.size()) break;
+    if (out.empty()) return n;
+    levels.for_each([&](Price price, const Level& level) {
       out[n++] = LevelView{.price = price,
                            .total_qty = level.total_qty,
                            .order_count = static_cast<std::uint32_t>(level.orders.size())};
-    }
+      return n < out.size();
+    });
     return n;
   });
 }
 
 std::uint64_t OrderBook::level_qty(Side side, Price price) const {
   return on_side(side, [&](const auto& levels) -> std::uint64_t {
-    const auto found = levels.find(price);
-    return found == levels.end() ? 0 : found->second.total_qty;
+    const Level* level = levels.find(price);
+    return level == nullptr ? 0 : level->total_qty;
   });
 }
 
@@ -90,21 +90,33 @@ bool OrderBook::check_invariants() const {
   std::size_t orders_in_levels = 0;
 
   const auto check_side = [&](Side side, const auto& levels) {
-    for (const auto& [price, level] : levels) {
-      if (level.orders.empty()) return false;
+    if (!levels.check()) return false;
+    bool ok = true;
+    std::size_t level_count = 0;
+    std::optional<Price> previous;
+    levels.for_each([&](Price price, const Level& level) {
+      ++level_count;
+      // Best first: strictly descending bids, strictly ascending asks.
+      if (previous && (side == Side::Buy ? price >= *previous : price <= *previous)) ok = false;
+      previous = price;
+      if (level.orders.empty()) ok = false;
       std::uint64_t sum = 0;
       for (const RestingOrder& o : level.orders) {
-        if (o.qty == 0 || o.side != side || o.price != price) return false;
+        if (o.qty == 0 || o.side != side || o.price != price) ok = false;
         sum += o.qty;
         ++orders_in_levels;
         const auto found = index_.find(o.id);
-        if (found == index_.end()) return false;
+        if (found == index_.end()) {
+          ok = false;
+          continue;
+        }
         const Locator& loc = found->second;
-        if (loc.side != side || loc.price != price || &*loc.it != &o) return false;
+        if (loc.side != side || loc.price != price || &*loc.it != &o) ok = false;
       }
-      if (sum != level.total_qty) return false;
-    }
-    return true;
+      if (sum != level.total_qty) ok = false;
+      return ok;
+    });
+    return ok && level_count == levels.level_count();
   };
 
   if (!check_side(Side::Buy, bids_) || !check_side(Side::Sell, asks_)) return false;
