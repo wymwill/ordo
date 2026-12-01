@@ -2,7 +2,11 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
 #include <vector>
 
 #include "book/order_book.hpp"
@@ -226,5 +230,157 @@ TEST_SUITE("book") {
       return seen.size() < 2;
     });
     CHECK(seen == std::vector<lob::Price>{101, 102});
+  }
+
+  TEST_CASE("prices far apart on one side keep best-first order") {
+    // Spans larger than any initial window, stray far quotes and extreme int64 prices.
+    OrderBook book;
+    const std::vector<lob::Price> prices = {1000,  1001,      700,       5000,
+                                            1,     -40,       999'999,   3'000'000,
+                                            1'200, INT64_MAX, INT64_MIN, 1'000'000'000'000};
+    lob::OrderId id = 1;
+    for (const lob::Price p : prices) {
+      REQUIRE(book.add(order(id++, Side::Buy, 1, p)));
+      REQUIRE(book.add(order(id++, Side::Sell, 2, p)));
+      REQUIRE(book.check_invariants());
+    }
+    std::vector<lob::Price> sorted = prices;
+    std::sort(sorted.begin(), sorted.end());
+    std::vector<lob::Price> asks;
+    book.for_each_level(Side::Sell, [&](const LevelView& lv) {
+      asks.push_back(lv.price);
+      return true;
+    });
+    CHECK(asks == sorted);
+    std::vector<lob::Price> bids;
+    book.for_each_level(Side::Buy, [&](const LevelView& lv) {
+      bids.push_back(lv.price);
+      return true;
+    });
+    std::reverse(sorted.begin(), sorted.end());
+    CHECK(bids == sorted);
+    CHECK(book.best_price(Side::Buy) == INT64_MAX);
+    CHECK(book.best_price(Side::Sell) == INT64_MIN);
+    CHECK(book.level_qty(Side::Sell, 3'000'000) == 2);
+    CHECK(book.level_qty(Side::Sell, 3'000'001) == 0);
+
+    // Remove the best ask level one by one: the next best is always found.
+    std::reverse(sorted.begin(), sorted.end());
+    for (const lob::Price expected : sorted) {
+      REQUIRE(book.best_price(Side::Sell) == expected);
+      REQUIRE(book.remove(book.front(Side::Sell)->id));
+      REQUIRE(book.check_invariants());
+    }
+    CHECK_FALSE(book.best_price(Side::Sell).has_value());
+    CHECK(book.best_price(Side::Buy) == INT64_MAX);
+  }
+
+  TEST_CASE("a side that empties can move to a new price range") {
+    OrderBook book;
+    REQUIRE(book.add(order(1, Side::Sell, 5, 100)));
+    REQUIRE(book.remove(1));
+    REQUIRE(book.add(order(2, Side::Sell, 7, 50'000'000)));
+    REQUIRE(book.add(order(3, Side::Sell, 1, 50'000'002)));
+    CHECK(book.best_price(Side::Sell) == 50'000'000);
+    CHECK(book.front(Side::Sell)->id == 2);
+    CHECK(book.check_invariants());
+    REQUIRE(book.remove(2));
+    CHECK(book.best_price(Side::Sell) == 50'000'002);
+    CHECK(book.check_invariants());
+  }
+
+  TEST_CASE("a level keeps its queue when the price range grows around it") {
+    OrderBook book;
+    REQUIRE(book.add(order(1, Side::Buy, 1, 500)));
+    REQUIRE(book.add(order(2, Side::Buy, 2, 500)));
+    REQUIRE(book.add(order(3, Side::Buy, 3, 100'000)));  // widens the range
+    REQUIRE(book.add(order(4, Side::Buy, 4, 500)));
+    REQUIRE(book.add(order(5, Side::Buy, 5, 2)));  // widens it the other way
+    std::vector<lob::OrderId> ids;
+    book.for_each_order(Side::Buy, 500, [&](const RestingOrder& o) { ids.push_back(o.id); });
+    CHECK(ids == std::vector<lob::OrderId>{1, 2, 4});
+    REQUIRE(book.reduce(2, 1));
+    CHECK(book.find(2)->qty == 1);
+    CHECK(book.level_qty(Side::Buy, 500) == 6);
+    CHECK(book.front(Side::Buy)->id == 3);
+    CHECK(book.check_invariants());
+  }
+
+  TEST_CASE("random adds and removes over a wide price range match a map model") {
+    // Model: price -> total qty per side. Prices mix a dense cluster with rare far quotes, so
+    // levels move between the window and the overflow as the range grows and empties.
+    OrderBook book;
+    std::map<lob::Price, std::uint64_t, std::greater<>> bid_model;
+    std::map<lob::Price, std::uint64_t> ask_model;
+    std::vector<RestingOrder> live;
+    std::uint64_t state = 12345;
+    const auto next = [&] {
+      state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+      return state >> 33;
+    };
+    lob::OrderId next_id = 1;
+    for (int step = 0; step < 20'000; ++step) {
+      if (live.empty() || next() % 100 < 55) {
+        const Side side = next() % 2 == 0 ? Side::Buy : Side::Sell;
+        lob::Price price = 0;
+        switch (next() % 10) {
+          case 0:
+            price = static_cast<lob::Price>(next() % 5'000'000);
+            break;
+          case 1:
+            price = static_cast<lob::Price>(next() % 2'000'000'000);
+            break;
+          default:
+            price = 10'000 + static_cast<lob::Price>(next() % 300);
+        }
+        const RestingOrder o =
+            order(next_id++, side, 1 + static_cast<lob::Qty>(next() % 50), price);
+        REQUIRE(book.add(o));
+        live.push_back(o);
+        if (side == Side::Buy) {
+          bid_model[price] += o.qty;
+        } else {
+          ask_model[price] += o.qty;
+        }
+      } else {
+        const std::size_t pick = next() % live.size();
+        const RestingOrder o = live[pick];
+        live[pick] = live.back();
+        live.pop_back();
+        REQUIRE(book.remove(o.id));
+        auto erase = [&](auto& model) {
+          if ((model[o.price] -= o.qty) == 0) model.erase(o.price);
+        };
+        if (o.side == Side::Buy) {
+          erase(bid_model);
+        } else {
+          erase(ask_model);
+        }
+      }
+      if (step % 97 == 0) REQUIRE(book.check_invariants());
+      const auto compare = [&](Side side, const auto& model) {
+        if (model.empty()) {
+          CHECK_FALSE(book.best_price(side).has_value());
+          return;
+        }
+        CHECK(book.best_price(side) == model.begin()->first);
+        CHECK(book.front(side)->price == model.begin()->first);
+      };
+      compare(Side::Buy, bid_model);
+      compare(Side::Sell, ask_model);
+    }
+    const auto all_levels = [&](Side side) {
+      std::vector<std::pair<lob::Price, std::uint64_t>> out;
+      book.for_each_level(side, [&](const LevelView& lv) {
+        out.emplace_back(lv.price, lv.total_qty);
+        return true;
+      });
+      return out;
+    };
+    CHECK(all_levels(Side::Buy) ==
+          std::vector<std::pair<lob::Price, std::uint64_t>>(bid_model.begin(), bid_model.end()));
+    CHECK(all_levels(Side::Sell) ==
+          std::vector<std::pair<lob::Price, std::uint64_t>>(ask_model.begin(), ask_model.end()));
+    CHECK(book.check_invariants());
   }
 }

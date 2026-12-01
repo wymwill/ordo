@@ -3,13 +3,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <list>
-#include <map>
 #include <optional>
 #include <span>
 #include <unordered_map>
 
+#include "book/price_ladder.hpp"
 #include "core/types.hpp"
 
 namespace lob::book {
@@ -76,12 +75,12 @@ class OrderBook {
   template <class Fn>
   void for_each_level(Side side, Fn&& fn) const {
     on_side(side, [&](const auto& levels) {
-      for (const auto& [price, level] : levels) {
-        const LevelView view{.price = price,
-                             .total_qty = level.total_qty,
-                             .order_count = static_cast<std::uint32_t>(level.orders.size())};
-        if (!fn(view)) break;
-      }
+      levels.for_each([&](Price price, const Level& level) {
+        return static_cast<bool>(
+            fn(LevelView{.price = price,
+                         .total_qty = level.total_qty,
+                         .order_count = static_cast<std::uint32_t>(level.orders.size())}));
+      });
     });
   }
 
@@ -89,9 +88,9 @@ class OrderBook {
   template <class Fn>
   void for_each_order(Side side, Price price, Fn&& fn) const {
     on_side(side, [&](const auto& levels) {
-      const auto found = levels.find(price);
-      if (found == levels.end()) return;
-      for (const RestingOrder& order : found->second.orders) fn(order);
+      const Level* level = levels.find(price);
+      if (level == nullptr) return;
+      for (const RestingOrder& order : level->orders) fn(order);
     });
   }
 
@@ -111,6 +110,7 @@ class OrderBook {
   struct Level {
     std::list<RestingOrder> orders;  ///< FIFO: front() trades next. List iterators stay valid.
     std::uint64_t total_qty = 0;     ///< Sum of orders[i].qty (invariant 2).
+    [[nodiscard]] bool empty() const { return orders.empty(); }
   };
 
   /// Where an order lives, so find/remove/reduce never scan.
@@ -120,11 +120,11 @@ class OrderBook {
     std::list<RestingOrder>::iterator it;
   };
 
-  using BidLevels = std::map<Price, Level, std::greater<>>;
-  using AskLevels = std::map<Price, Level, std::less<>>;
+  using BidLevels = PriceLadder<Level, Side::Buy>;
+  using AskLevels = PriceLadder<Level, Side::Sell>;
 
-  /// Calls fn(bids_) or fn(asks_). The two maps have different types (different
-  /// comparators), so this lets one generic lambda serve both sides.
+  /// Calls fn(bids_) or fn(asks_). The two ladders have different types (different best
+  /// direction), so this lets one generic lambda serve both sides.
   template <class Fn>
   decltype(auto) on_side(Side side, Fn&& fn) {
     return side == Side::Buy ? fn(bids_) : fn(asks_);
