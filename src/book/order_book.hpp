@@ -3,11 +3,13 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <list>
+#include <memory>
+#include <memory_resource>
 #include <optional>
 #include <span>
 #include <unordered_map>
 
+#include "book/order_pool.hpp"
 #include "book/price_ladder.hpp"
 #include "core/types.hpp"
 
@@ -37,8 +39,17 @@ struct LevelView {
 ///  3. Within a level, orders are in arrival (FIFO) order.
 /// "Not crossed" is NOT a book invariant: the engine guarantees it for its own book, but a
 /// feed may legitimately show a crossed book for a moment.
+///
+/// Memory: orders live in a slot pool and each level chains its orders through the slots, and
+/// the id index draws its nodes from a recycling pool. Once the book has seen its peak number of
+/// resting orders and price range, add/remove/reduce do not allocate.
 class OrderBook {
  public:
+  static constexpr std::size_t kDefaultCapacity = 4096;
+
+  /// Preallocates room for `expected_orders` resting orders; the book grows past it if needed.
+  explicit OrderBook(std::size_t expected_orders = kDefaultCapacity);
+
   /// Appends `order` at the BACK of the queue at (order.side, order.price), creating the
   /// level if needed. Returns false and changes nothing if order.qty == 0 or order.id is
   /// already in the book.
@@ -76,10 +87,8 @@ class OrderBook {
   void for_each_level(Side side, Fn&& fn) const {
     on_side(side, [&](const auto& levels) {
       levels.for_each([&](Price price, const Level& level) {
-        return static_cast<bool>(
-            fn(LevelView{.price = price,
-                         .total_qty = level.total_qty,
-                         .order_count = static_cast<std::uint32_t>(level.orders.size())}));
+        return static_cast<bool>(fn(
+            LevelView{.price = price, .total_qty = level.total_qty, .order_count = level.count}));
       });
     });
   }
@@ -90,7 +99,7 @@ class OrderBook {
     on_side(side, [&](const auto& levels) {
       const Level* level = levels.find(price);
       if (level == nullptr) return;
-      for (const RestingOrder& order : level->orders) fn(order);
+      for (Index i = level->head; i != Pool::kNull; i = pool_[i].next) fn(pool_[i].value);
     });
   }
 
@@ -106,18 +115,17 @@ class OrderBook {
   [[nodiscard]] bool check_invariants() const;
 
  private:
-  /// All orders resting at one price, oldest first.
-  struct Level {
-    std::list<RestingOrder> orders;  ///< FIFO: front() trades next. List iterators stay valid.
-    std::uint64_t total_qty = 0;     ///< Sum of orders[i].qty (invariant 2).
-    [[nodiscard]] bool empty() const { return orders.empty(); }
-  };
+  using Pool = SlotPool<RestingOrder>;
+  using Index = Pool::Index;
 
-  /// Where an order lives, so find/remove/reduce never scan.
-  struct Locator {
-    Side side{};
-    Price price{};
-    std::list<RestingOrder>::iterator it;
+  /// All orders resting at one price: an intrusive FIFO through the pool slots' prev/next links.
+  /// head trades next; new orders join at tail.
+  struct Level {
+    Index head = Pool::kNull;
+    Index tail = Pool::kNull;
+    std::uint32_t count = 0;
+    std::uint64_t total_qty = 0;  ///< Sum of the queued orders' qty (invariant 2).
+    [[nodiscard]] bool empty() const { return count == 0; }
   };
 
   using BidLevels = PriceLadder<Level, Side::Buy>;
@@ -134,9 +142,15 @@ class OrderBook {
     return side == Side::Buy ? fn(bids_) : fn(asks_);
   }
 
+  /// Unlinks the order in `slot` from its level (erasing the level if it empties) and frees it.
+  void unlink(Index slot);
+
+  Pool pool_;
   BidLevels bids_;
   AskLevels asks_;
-  std::unordered_map<OrderId, Locator> index_;
+  /// Recycles freed index nodes. Held by pointer so the book stays movable.
+  std::unique_ptr<std::pmr::unsynchronized_pool_resource> index_memory_;
+  std::pmr::unordered_map<OrderId, Index> index_;  ///< Order id -> pool slot.
 };
 
 }  // namespace lob::book

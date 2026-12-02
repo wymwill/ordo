@@ -15,6 +15,12 @@ endforeach()
 target_link_libraries(test_book PRIVATE lob_test_support)
 target_link_libraries(test_matching PRIVATE lob_test_support)
 
+# Heap allocations on the hot path: replaces global operator new, so it gets its own binary.
+add_executable(test_allocations alloc/allocation_test.cpp randomized/order_flow.cpp)
+target_include_directories(test_allocations PRIVATE randomized)
+target_link_libraries(test_allocations PRIVATE lob_test_main lob_test_support)
+add_test(NAME test_allocations COMMAND test_allocations)
+
 # Differential test: engine vs reference model on random commands.
 # CTest runs a short version; run the binary by hand for millions of ops.
 add_executable(test_differential

@@ -1,33 +1,62 @@
 #include "book/order_book.hpp"
 
-#include <iterator>
-
 namespace lob::book {
 
-bool OrderBook::add(const RestingOrder& order) {
-  if (order.qty == 0 || index_.contains(order.id)) return false;
+OrderBook::OrderBook(std::size_t expected_orders)
+    : pool_(expected_orders),
+      index_memory_(std::make_unique<std::pmr::unsynchronized_pool_resource>()),
+      index_(index_memory_.get()) {
+  index_.reserve(expected_orders);
+}
 
-  const auto it = on_side(order.side, [&](auto& levels) {
+bool OrderBook::add(const RestingOrder& order) {
+  if (order.qty == 0) return false;
+  const auto [it, inserted] = index_.try_emplace(order.id, Pool::kNull);
+  if (!inserted) return false;
+
+  const Index slot = pool_.allocate(order);
+  it->second = slot;
+  on_side(order.side, [&](auto& levels) {
     Level& level = levels.get_or_create(order.price);
-    level.orders.push_back(order);
+    if (level.tail == Pool::kNull) {
+      level.head = slot;
+    } else {
+      pool_[level.tail].next = slot;
+      pool_[slot].prev = level.tail;
+    }
+    level.tail = slot;
+    ++level.count;
     level.total_qty += order.qty;
-    return std::prev(level.orders.end());
   });
-  index_.emplace(order.id, Locator{order.side, order.price, it});
   return true;
+}
+
+void OrderBook::unlink(Index slot) {
+  const Pool::Slot& node = pool_[slot];
+  const RestingOrder& order = node.value;
+  on_side(order.side, [&](auto& levels) {
+    Level& level = *levels.find(order.price);
+    if (node.prev == Pool::kNull) {
+      level.head = node.next;
+    } else {
+      pool_[node.prev].next = node.next;
+    }
+    if (node.next == Pool::kNull) {
+      level.tail = node.prev;
+    } else {
+      pool_[node.next].prev = node.prev;
+    }
+    --level.count;
+    level.total_qty -= order.qty;
+    if (level.empty()) levels.erase(order.price);
+  });
+  pool_.release(slot);
 }
 
 bool OrderBook::remove(OrderId id) {
   const auto found = index_.find(id);
   if (found == index_.end()) return false;
-  const Locator loc = found->second;
-
-  on_side(loc.side, [&](auto& levels) {
-    Level& level = *levels.find(loc.price);
-    level.total_qty -= loc.it->qty;
-    level.orders.erase(loc.it);
-    if (level.orders.empty()) levels.erase(loc.price);
-  });
+  unlink(found->second);
   index_.erase(found);
   return true;
 }
@@ -35,18 +64,22 @@ bool OrderBook::remove(OrderId id) {
 bool OrderBook::reduce(OrderId id, Qty by) {
   const auto found = index_.find(id);
   if (found == index_.end() || by == 0) return false;
-  const Locator loc = found->second;
-  if (by > loc.it->qty) return false;
-  if (by == loc.it->qty) return remove(id);
+  RestingOrder& order = pool_[found->second].value;
+  if (by > order.qty) return false;
+  if (by == order.qty) {
+    unlink(found->second);
+    index_.erase(found);
+    return true;
+  }
 
-  loc.it->qty -= by;
-  on_side(loc.side, [&](auto& levels) { levels.find(loc.price)->total_qty -= by; });
+  order.qty -= by;
+  on_side(order.side, [&](auto& levels) { levels.find(order.price)->total_qty -= by; });
   return true;
 }
 
 const RestingOrder* OrderBook::find(OrderId id) const {
   const auto found = index_.find(id);
-  return found == index_.end() ? nullptr : &*found->second.it;
+  return found == index_.end() ? nullptr : &pool_[found->second].value;
 }
 
 std::optional<Price> OrderBook::best_price(Side side) const {
@@ -57,9 +90,9 @@ std::optional<Price> OrderBook::best_price(Side side) const {
 }
 
 const RestingOrder* OrderBook::front(Side side) const {
-  return on_side(side, [](const auto& levels) -> const RestingOrder* {
+  return on_side(side, [this](const auto& levels) -> const RestingOrder* {
     if (levels.empty()) return nullptr;
-    return &levels.best_level().orders.front();
+    return &pool_[levels.best_level().head].value;
   });
 }
 
@@ -68,9 +101,8 @@ std::size_t OrderBook::depth(Side side, std::span<LevelView> out) const {
     std::size_t n = 0;
     if (out.empty()) return n;
     levels.for_each([&](Price price, const Level& level) {
-      out[n++] = LevelView{.price = price,
-                           .total_qty = level.total_qty,
-                           .order_count = static_cast<std::uint32_t>(level.orders.size())};
+      out[n++] =
+          LevelView{.price = price, .total_qty = level.total_qty, .order_count = level.count};
       return n < out.size();
     });
     return n;
@@ -99,28 +131,29 @@ bool OrderBook::check_invariants() const {
       // Best first: strictly descending bids, strictly ascending asks.
       if (previous && (side == Side::Buy ? price >= *previous : price <= *previous)) ok = false;
       previous = price;
-      if (level.orders.empty()) ok = false;
+      if (level.empty()) ok = false;
       std::uint64_t sum = 0;
-      for (const RestingOrder& o : level.orders) {
+      std::uint32_t count = 0;
+      Index prev = Pool::kNull;
+      for (Index i = level.head; ok && i != Pool::kNull; prev = i, i = pool_[i].next) {
+        const Pool::Slot& node = pool_[i];
+        const RestingOrder& o = node.value;
+        if (node.prev != prev || count == level.count) ok = false;
         if (o.qty == 0 || o.side != side || o.price != price) ok = false;
         sum += o.qty;
+        ++count;
         ++orders_in_levels;
         const auto found = index_.find(o.id);
-        if (found == index_.end()) {
-          ok = false;
-          continue;
-        }
-        const Locator& loc = found->second;
-        if (loc.side != side || loc.price != price || &*loc.it != &o) ok = false;
+        if (found == index_.end() || found->second != i) ok = false;
       }
-      if (sum != level.total_qty) ok = false;
+      if (level.tail != prev || count != level.count || sum != level.total_qty) ok = false;
       return ok;
     });
     return ok && level_count == levels.level_count();
   };
 
   if (!check_side(Side::Buy, bids_) || !check_side(Side::Sell, asks_)) return false;
-  return orders_in_levels == index_.size();
+  return orders_in_levels == index_.size() && pool_.size() == index_.size();
 }
 
 }  // namespace lob::book
