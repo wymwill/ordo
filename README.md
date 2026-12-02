@@ -85,8 +85,9 @@ warm-up, single thread. Full output: [benchmarks/results](benchmarks/results).
   core are planned.
 * This measures service time of a single-threaded engine called in a loop: there is no queue, so
   coordinated omission does not apply.
-* Heap allocations come from the node-based baseline containers (`std::map`, `std::list`,
-  `std::unordered_map`). Removing them is the next step.
+* Heap allocations in this baseline came from the node-based containers (`std::map`,
+  `std::list`, `std::unordered_map`). After the changes below the engine makes **zero heap
+  allocations per command after warm-up**, checked by `ctest --preset release -R test_allocations`.
 
 ### Before / after
 
@@ -96,12 +97,20 @@ Throughput is ns per command (fastest of 11 runs; the median is in the results f
 | Change | Before | After | Allocs/op | Results |
 |---|---:|---:|---:|---|
 | Price ladder replaces `std::map` levels | 39.8 ns | 37.9 ns | 0.89 → 0.87 | [2026-11-30](benchmarks/results/2026-11-30-price-ladder-apple-m5-pro.md) |
+| Order pool + intrusive level queues | 56.9 ns | 35.4 ns | 0.87 → 0 | [2026-12-02](benchmarks/results/2026-12-02-order-pool-apple-m5-pro.md) |
 
 The price ladder keeps each side's levels in a contiguous array indexed by price offset, with an
 occupancy bitmap to find the next level and an ordered overflow for far-away quotes. The flow
 here uses about 17 price levels per side, so the `std::map` it replaces was already shallow and
 cache-resident: the gain is small (about 5%), and the runs were taken on a machine with
 background load.
+
+The order pool keeps every resting order in a preallocated slab of slots addressed by 32-bit
+index, and each price level chains its orders through prev/next links in the slots (an intrusive
+FIFO), so adding, filling and cancelling an order touch no allocator. The id index recycles its
+nodes through a pool resource. Both builds ran in the same loaded session, in which the base was
+slower than on Nov 30; within the session the pool is 38% faster and its 11 runs stay within
+35.4-35.9 ns.
 
 ## NASDAQ replay
 

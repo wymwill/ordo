@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <utility>
 #include <vector>
 
 #include "book/order_book.hpp"
+#include "book/order_pool.hpp"
 #include "printing.hpp"
 
 using lob::Side;
@@ -382,5 +384,115 @@ TEST_SUITE("book") {
     CHECK(all_levels(Side::Sell) ==
           std::vector<std::pair<lob::Price, std::uint64_t>>(ask_model.begin(), ask_model.end()));
     CHECK(book.check_invariants());
+  }
+}
+
+TEST_SUITE("book.queue") {
+  TEST_CASE("removing the head, the tail and a middle order keeps the rest in arrival order") {
+    OrderBook book;
+    for (lob::OrderId id = 1; id <= 5; ++id) REQUIRE(book.add(order(id, Side::Sell, 10, 101)));
+    REQUIRE(book.remove(1));  // head
+    REQUIRE(book.remove(5));  // tail
+    REQUIRE(book.remove(3));  // middle
+    std::vector<lob::OrderId> ids;
+    book.for_each_order(Side::Sell, 101, [&](const RestingOrder& o) { ids.push_back(o.id); });
+    CHECK(ids == std::vector<lob::OrderId>{2, 4});
+    REQUIRE(book.add(order(6, Side::Sell, 10, 101)));
+    ids.clear();
+    book.for_each_order(Side::Sell, 101, [&](const RestingOrder& o) { ids.push_back(o.id); });
+    CHECK(ids == std::vector<lob::OrderId>{2, 4, 6});
+    CHECK(book.front(Side::Sell)->id == 2);
+    CHECK(book.check_invariants());
+  }
+
+  TEST_CASE("a level emptied and refilled starts a fresh queue") {
+    OrderBook book;
+    REQUIRE(book.add(order(1, Side::Buy, 10, 99)));
+    REQUIRE(book.remove(1));
+    REQUIRE(book.add(order(2, Side::Buy, 7, 99)));
+    REQUIRE(book.add(order(3, Side::Buy, 8, 99)));
+    CHECK(book.front(Side::Buy)->id == 2);
+    CHECK(book.level_qty(Side::Buy, 99) == 15);
+    CHECK(book.check_invariants());
+  }
+
+  TEST_CASE("orders stay intact when the book grows past its initial capacity") {
+    OrderBook book{2};
+    for (lob::OrderId id = 1; id <= 100; ++id) {
+      REQUIRE(book.add(order(id, Side::Buy, static_cast<lob::Qty>(id), 100 - (id % 5))));
+    }
+    for (lob::OrderId id = 1; id <= 100; ++id) {
+      const RestingOrder* o = book.find(id);
+      REQUIRE(o != nullptr);
+      CHECK(o->qty == id);
+    }
+    CHECK(book.order_count() == 100);
+    CHECK(book.check_invariants());
+  }
+
+  TEST_CASE("a moved book keeps its orders and stays usable") {
+    OrderBook book;
+    REQUIRE(book.add(order(1, Side::Buy, 10, 99)));
+    OrderBook moved = std::move(book);
+    CHECK(moved.find(1) != nullptr);
+    REQUIRE(moved.add(order(2, Side::Buy, 5, 99)));
+    CHECK(moved.level_qty(Side::Buy, 99) == 15);
+    CHECK(moved.check_invariants());
+  }
+}
+
+TEST_SUITE("book.pool") {
+  using Pool = lob::book::SlotPool<int>;
+
+  TEST_CASE("allocate hands out distinct slots holding the value, links cleared") {
+    Pool pool{4};
+    const auto a = pool.allocate(1);
+    const auto b = pool.allocate(2);
+    CHECK(a != b);
+    CHECK(pool[a].value == 1);
+    CHECK(pool[b].value == 2);
+    CHECK(pool[a].prev == Pool::kNull);
+    CHECK(pool[a].next == Pool::kNull);
+    CHECK(pool.size() == 2);
+  }
+
+  TEST_CASE("released slots are reused most recent first, before new ones") {
+    Pool pool{8};
+    const auto a = pool.allocate(1);
+    const auto b = pool.allocate(2);
+    pool.release(a);
+    pool.release(b);
+    CHECK(pool.size() == 0);
+    CHECK(pool.allocate(3) == b);
+    CHECK(pool.allocate(4) == a);
+    CHECK(pool[a].next == Pool::kNull);  // free-list link does not leak out
+  }
+
+  TEST_CASE("the pool doubles when full and keeps indices and values") {
+    Pool pool{2};
+    std::vector<Pool::Index> slots;
+    for (int i = 0; i < 9; ++i) slots.push_back(pool.allocate(i));
+    CHECK(pool.capacity() == 16);
+    for (int i = 0; i < 9; ++i) CHECK(pool[slots[static_cast<std::size_t>(i)]].value == i);
+  }
+
+  TEST_CASE("steady churn never grows the pool past its peak") {
+    Pool pool{4};
+    std::vector<Pool::Index> live;
+    for (int round = 0; round < 1000; ++round) {
+      for (int i = 0; i < 4; ++i) live.push_back(pool.allocate(round));
+      for (const auto index : live) pool.release(index);
+      live.clear();
+    }
+    CHECK(pool.capacity() == 4);
+  }
+
+  TEST_CASE("a zero capacity request still gives a usable pool") {
+    Pool pool{0};
+    CHECK(pool.capacity() == 1);
+    const auto a = pool.allocate(7);
+    const auto b = pool.allocate(8);
+    CHECK(pool[a].value == 7);
+    CHECK(pool[b].value == 8);
   }
 }
