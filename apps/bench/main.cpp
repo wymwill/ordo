@@ -1,6 +1,6 @@
 // Latency and throughput benchmark for MatchingEngine on synthetic order flow.
 //
-//   bench [--seed S] [--warmup W] [--ops N] [--reps R] [--out FILE]
+//   bench [--seed S] [--warmup W] [--ops N] [--reps R] [--virtual-sink] [--out FILE]
 //
 // Commands are generated up front (order_flow + ledger) so generation is never timed. Every
 // run replays the same commands into a fresh engine:
@@ -9,6 +9,10 @@
 // Per-command times include the cost of reading the clock; it is measured and reported, not
 // subtracted. This measures service time of a single-threaded engine called in a loop, so
 // there is no queueing and no coordinated omission to correct for.
+//
+// The engine sends events to a concrete sink type, so each event is a direct call. With
+// --virtual-sink it goes through the EventSink interface instead (one virtual call and one Event
+// variant per event), which isolates the cost of that indirection.
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +25,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #if defined(__APPLE__)
@@ -78,6 +83,7 @@ struct Options {
   std::uint64_t warmup = 200'000;
   std::uint64_t ops = 1'000'000;
   int reps = 5;
+  bool virtual_sink = false;
   std::string out;
 };
 
@@ -93,6 +99,8 @@ bool parse_args(int argc, char** argv, Options& opt) {
       opt.ops = std::strtoull(argv[++i], nullptr, 10);
     } else if (arg == "--reps" && has_value) {
       opt.reps = std::atoi(argv[++i]);
+    } else if (arg == "--virtual-sink") {
+      opt.virtual_sink = true;
     } else if (arg == "--out" && has_value) {
       opt.out = argv[++i];
     } else {
@@ -127,18 +135,44 @@ enum Category : std::size_t { kNewRests, kNewTrades, kCancel, kModify, kRejected
 constexpr const char* kCategoryNames[kCount] = {"new order, rests", "new order, trades", "cancel",
                                                 "modify", "rejected"};
 
-/// Cheapest useful sink: counts events and remembers what this command did.
-class ProbeSink final : public EventSink {
+/// Cheapest useful sink: counts events and remembers what this command did. Takes each event
+/// type directly, so the engine never builds an Event variant for it.
+class ProbeSink {
  public:
-  void on_event(const Event& event) override {
+  template <class E>
+  void on_event(const E&) {
     ++events;
-    if (std::holds_alternative<Trade>(event)) traded = true;
-    if (std::holds_alternative<OrderRejected>(event)) rejected = true;
+    if constexpr (std::is_same_v<E, Trade>) traded = true;
+    if constexpr (std::is_same_v<E, OrderRejected>) rejected = true;
   }
   void reset() { traded = rejected = false; }
   std::uint64_t events = 0;
   bool traded = false;
   bool rejected = false;
+};
+
+/// The same probe behind the virtual EventSink interface.
+class VirtualProbeSink final : public EventSink {
+ public:
+  void on_event(const Event& event) override {
+    std::visit([this](const auto& e) { probe.on_event(e); }, event);
+  }
+  ProbeSink probe;
+};
+
+/// Engine and sink for one run, direct or virtual.
+template <bool Virtual>
+struct Harness {
+  using SinkType = std::conditional_t<Virtual, VirtualProbeSink, ProbeSink>;
+  SinkType sink;
+  BasicMatchingEngine<std::conditional_t<Virtual, EventSink, ProbeSink>> engine{sink};
+  ProbeSink& probe() {
+    if constexpr (Virtual) {
+      return sink.probe;
+    } else {
+      return sink;
+    }
+  }
 };
 
 Category classify(const Command& command, const ProbeSink& sink) {
@@ -278,13 +312,59 @@ std::string git_commit() {
   return commit;
 }
 
+struct Measurements {
+  std::vector<std::uint32_t> samples[kCount + 1];
+  std::uint64_t allocations[kCount + 1] = {};
+  std::vector<double> ns_per_op;
+  std::uint64_t checksum = 0;
+};
+
+template <bool Virtual>
+void measure(const Options& opt, const std::vector<Command>& commands, Measurements& m) {
+  // 1. Latency: one sample per measured command, bucketed by what the command did.
+  for (auto& s : m.samples) s.reserve(opt.ops);
+  {
+    Harness<Virtual> h;
+    ProbeSink& probe = h.probe();
+    for (std::uint64_t i = 0; i < opt.warmup; ++i) h.engine.apply(commands[i]);
+    for (std::uint64_t i = opt.warmup; i < commands.size(); ++i) {
+      probe.reset();
+      const std::uint64_t allocs_before = g_allocations;
+      const auto t0 = Clock::now();
+      h.engine.apply(commands[i]);
+      const auto t1 = Clock::now();
+      const std::uint64_t allocs = g_allocations - allocs_before;
+      const std::uint32_t ns = to_ns(t1 - t0);
+      const Category c = classify(commands[i], probe);
+      m.samples[c].push_back(ns);
+      m.allocations[c] += allocs;
+      m.samples[kCount].push_back(ns);
+      m.allocations[kCount] += allocs;
+    }
+    m.checksum += probe.events + h.engine.book().order_count();
+  }
+
+  // 2. Throughput: the measured commands as one timed batch, fresh engine each repetition.
+  for (int r = 0; r < opt.reps; ++r) {
+    Harness<Virtual> h;
+    for (std::uint64_t i = 0; i < opt.warmup; ++i) h.engine.apply(commands[i]);
+    const auto t0 = Clock::now();
+    for (std::uint64_t i = opt.warmup; i < commands.size(); ++i) h.engine.apply(commands[i]);
+    const auto t1 = Clock::now();
+    m.ns_per_op.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count() /
+                          static_cast<double>(opt.ops));
+    m.checksum += h.probe().events;
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   Options opt;
   if (!parse_args(argc, argv, opt)) {
     std::fprintf(stderr,
-                 "usage: bench [--seed S] [--warmup W] [--ops N] [--reps R] [--out FILE]\n");
+                 "usage: bench [--seed S] [--warmup W] [--ops N] [--reps R] [--virtual-sink] "
+                 "[--out FILE]\n");
     return 2;
   }
 #ifndef NDEBUG
@@ -294,47 +374,14 @@ int main(int argc, char** argv) {
   const std::vector<Command> commands = generate(opt.seed, opt.warmup + opt.ops);
   const ClockInfo clock = measure_clock();
 
-  // 1. Latency: one sample per measured command, bucketed by what the command did.
-  std::vector<std::uint32_t> samples[kCount + 1];
-  std::uint64_t allocations[kCount + 1] = {};
-  for (auto& s : samples) s.reserve(opt.ops);
-  std::uint64_t checksum = 0;
-  {
-    ProbeSink sink;
-    MatchingEngine engine{sink};
-    for (std::uint64_t i = 0; i < opt.warmup; ++i) engine.apply(commands[i]);
-    for (std::uint64_t i = opt.warmup; i < commands.size(); ++i) {
-      sink.reset();
-      const std::uint64_t allocs_before = g_allocations;
-      const auto t0 = Clock::now();
-      engine.apply(commands[i]);
-      const auto t1 = Clock::now();
-      const std::uint64_t allocs = g_allocations - allocs_before;
-      const std::uint32_t ns = to_ns(t1 - t0);
-      const Category c = classify(commands[i], sink);
-      samples[c].push_back(ns);
-      allocations[c] += allocs;
-      samples[kCount].push_back(ns);
-      allocations[kCount] += allocs;
-    }
-    checksum += sink.events + engine.book().order_count();
+  Measurements m;
+  if (opt.virtual_sink) {
+    measure<true>(opt, commands, m);
+  } else {
+    measure<false>(opt, commands, m);
   }
-
-  // 2. Throughput: the measured commands as one timed batch, fresh engine each repetition.
-  std::vector<double> ns_per_op;
-  for (int r = 0; r < opt.reps; ++r) {
-    ProbeSink sink;
-    MatchingEngine engine{sink};
-    for (std::uint64_t i = 0; i < opt.warmup; ++i) engine.apply(commands[i]);
-    const auto t0 = Clock::now();
-    for (std::uint64_t i = opt.warmup; i < commands.size(); ++i) engine.apply(commands[i]);
-    const auto t1 = Clock::now();
-    ns_per_op.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count() /
-                        static_cast<double>(opt.ops));
-    checksum += sink.events;
-  }
-  std::sort(ns_per_op.begin(), ns_per_op.end());
-  const double median_ns = ns_per_op[ns_per_op.size() / 2];
+  std::sort(m.ns_per_op.begin(), m.ns_per_op.end());
+  const double median_ns = m.ns_per_op[m.ns_per_op.size() / 2];
 
   // Report.
   std::string report;
@@ -344,6 +391,9 @@ int main(int argc, char** argv) {
   appendf(report, "- compiler: %s\n", compiler_name().c_str());
   appendf(report, "- flow: seed %" PRIu64 ", %" PRIu64 " warm-up + %" PRIu64 " measured commands\n",
           opt.seed, opt.warmup, opt.ops);
+  appendf(report, "- sink: %s\n",
+          opt.virtual_sink ? "virtual (EventSink, one Event variant per event)"
+                           : "direct (concrete sink type, inlined)");
   appendf(report,
           "- clock: steady_clock, resolution %.1f ns, %.1f ns per read. Per-command samples "
           "are multiples of the resolution and include one read; the batch throughput below "
@@ -354,7 +404,7 @@ int main(int argc, char** argv) {
   appendf(report, "| Command | Count | p50 | p90 | p99 | p99.9 | max | allocs/op |\n");
   appendf(report, "|---|---:|---:|---:|---:|---:|---:|---:|\n");
   for (std::size_t c = 0; c <= kCount; ++c) {
-    const Summary s = summarize(samples[c], allocations[c]);
+    const Summary s = summarize(m.samples[c], m.allocations[c]);
     appendf(report,
             "| %s | %zu | %" PRIu64 " | %" PRIu64 " | %" PRIu64 " | %" PRIu64 " | %" PRIu64
             " | %.2f |\n",
@@ -364,9 +414,9 @@ int main(int argc, char** argv) {
   appendf(report, "\n## Throughput\n\n");
   appendf(report, "- median of %d batches: **%.1f ns per command, %.2fM commands/s**\n", opt.reps,
           median_ns, 1000.0 / median_ns);
-  appendf(report, "- fastest %.1f ns, slowest %.1f ns per command\n", ns_per_op.front(),
-          ns_per_op.back());
-  appendf(report, "\nchecksum %" PRIu64 "\n", checksum);
+  appendf(report, "- fastest %.1f ns, slowest %.1f ns per command\n", m.ns_per_op.front(),
+          m.ns_per_op.back());
+  appendf(report, "\nchecksum %" PRIu64 "\n", m.checksum);
 
   std::fputs(report.c_str(), stdout);
   if (!opt.out.empty()) {

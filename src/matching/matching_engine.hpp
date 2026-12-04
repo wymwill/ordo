@@ -8,9 +8,26 @@
 
 namespace lob::matching {
 
-class MatchingEngine {
+/// What the engine needs from a sink: on_event() callable with every event type. The engine
+/// passes the concrete event (Trade, LevelUpdate, ...), so a sink may overload or template on it
+/// and never build an Event variant; EventSink takes them through the implicit conversion.
+template <class S>
+concept EventSinkFor = requires(S& sink) {
+  sink.on_event(OrderAccepted{});
+  sink.on_event(OrderRejected{});
+  sink.on_event(Trade{});
+  sink.on_event(OrderCancelled{});
+  sink.on_event(OrderModified{});
+  sink.on_event(LevelUpdate{});
+};
+
+/// The engine, generic over where its events go. With a concrete sink type every event is a
+/// direct (inlinable) call; MatchingEngine below is the virtual-sink instance used by tests,
+/// replay and the differential runner.
+template <EventSinkFor Sink>
+class BasicMatchingEngine {
  public:
-  explicit MatchingEngine(EventSink& sink) : sink_(sink) {}
+  explicit BasicMatchingEngine(Sink& sink) : sink_(sink) {}
 
   /// Dispatches to on_new / on_cancel / on_modify. In Debug builds it then asserts that the
   /// book's invariants hold and that the book is not crossed.
@@ -76,7 +93,18 @@ class MatchingEngine {
   void match_and_rest(OrderId id, ClientId client, Side side, OrderType type, Price price, Qty qty);
 
   book::OrderBook book_;
-  EventSink& sink_;
+  Sink& sink_;
 };
+
+using MatchingEngine = BasicMatchingEngine<EventSink>;
+
+}  // namespace lob::matching
+
+#include "matching/matching_engine_impl.hpp"
+
+namespace lob::matching {
+
+// Compiled once in matching_engine.cpp.
+extern template class BasicMatchingEngine<EventSink>;
 
 }  // namespace lob::matching
