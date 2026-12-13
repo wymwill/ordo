@@ -15,6 +15,12 @@ endforeach()
 target_link_libraries(test_book PRIVATE lob_test_support)
 target_link_libraries(test_matching PRIVATE lob_test_support)
 
+# Lock-free SPSC ring: unit tests and two-thread stress tests. Also the target of the tsan preset.
+find_package(Threads REQUIRED)
+add_executable(test_spsc_ring unit/spsc_ring_test.cpp)
+target_link_libraries(test_spsc_ring PRIVATE lob_test_main lob_core Threads::Threads)
+add_test(NAME test_spsc_ring COMMAND test_spsc_ring)
+
 # Heap allocations on the hot path: replaces global operator new, so it gets its own binary.
 add_executable(test_allocations alloc/allocation_test.cpp randomized/order_flow.cpp)
 target_include_directories(test_allocations PRIVATE randomized)

@@ -12,6 +12,7 @@ endif()
 
 option(LOB_WERROR      "Treat compiler warnings as errors (ON in CI)" OFF)
 option(LOB_SANITIZE    "Enable ASan + UBSan in Debug builds"          ON)
+option(LOB_TSAN        "Use ThreadSanitizer instead in Debug builds"  OFF)
 option(LOB_NATIVE      "Tune Release builds for the host CPU"         ON)
 option(LOB_BUILD_TESTS "Build unit tests"                             ON)
 
@@ -25,7 +26,12 @@ if(LOB_WERROR)
 endif()
 
 # Debug: sanitizers. UB is fatal so tests fail instead of printing a warning and passing.
-if(LOB_SANITIZE)
+# ThreadSanitizer cannot be combined with ASan, so it replaces it when LOB_TSAN is on.
+if(LOB_TSAN)
+  target_compile_options(lob_options INTERFACE
+    "$<$<CONFIG:Debug>:-fsanitize=thread;-fno-omit-frame-pointer>")
+  target_link_options(lob_options INTERFACE "$<$<CONFIG:Debug>:-fsanitize=thread>")
+elseif(LOB_SANITIZE)
   target_compile_options(lob_options INTERFACE
     "$<$<CONFIG:Debug>:-fsanitize=address,undefined;-fno-sanitize-recover=undefined;-fno-omit-frame-pointer>")
   target_link_options(lob_options INTERFACE "$<$<CONFIG:Debug>:-fsanitize=address,undefined>")
