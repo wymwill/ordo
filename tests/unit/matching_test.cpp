@@ -291,3 +291,42 @@ TEST_CASE("matching: RecordingSink keeps events in order") {
   CHECK(sink.events[0] == accepted(1));
   CHECK(sink.events[1] == rejected(2, RejectReason::DuplicateId));
 }
+
+namespace {
+
+/// A non-virtual sink: receives each concrete event type and records it.
+struct DirectSink {
+  template <class E>
+  void on_event(const E& event) {
+    events.emplace_back(event);
+  }
+  std::vector<Event> events;
+};
+
+}  // namespace
+
+TEST_CASE("matching: an engine with a concrete sink emits the same events as MatchingEngine") {
+  const std::vector<Command> commands = {
+      limit(1, Sell, 5, 101),
+      limit(2, Sell, 5, 102),
+      limit(3, Buy, 4, 100),
+      limit(4, Buy, 8, 102),
+      ioc(5, Sell, 9, 99),
+      modify(3, 2, 100),
+      cancel(3),
+      fok(6, Buy, 100, 200),
+      market(7, Sell, 1),
+      cancel(42),
+  };
+  RecordingSink recording;
+  MatchingEngine virtual_engine{recording};
+  DirectSink direct;
+  BasicMatchingEngine<DirectSink> direct_engine{direct};
+  for (const Command& command : commands) {
+    virtual_engine.apply(command);
+    direct_engine.apply(command);
+  }
+  CHECK(direct.events.size() > commands.size());
+  CHECK(direct.events == recording.events);
+  CHECK(direct_engine.book().order_count() == virtual_engine.book().order_count());
+}

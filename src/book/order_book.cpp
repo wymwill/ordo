@@ -3,19 +3,14 @@
 namespace lob::book {
 
 OrderBook::OrderBook(std::size_t expected_orders)
-    : pool_(expected_orders),
-      index_memory_(std::make_unique<std::pmr::unsynchronized_pool_resource>()),
-      index_(index_memory_.get()) {
-  index_.reserve(expected_orders);
-}
+    : pool_(expected_orders), index_(expected_orders) {}
 
 bool OrderBook::add(const RestingOrder& order) {
   if (order.qty == 0) return false;
-  const auto [it, inserted] = index_.try_emplace(order.id, Pool::kNull);
-  if (!inserted) return false;
+  if (index_.find(order.id) != Pool::kNull) return false;
 
   const Index slot = pool_.allocate(order);
-  it->second = slot;
+  index_.insert(order.id, slot);
   on_side(order.side, [&](auto& levels) {
     Level& level = levels.get_or_create(order.price);
     if (level.tail == Pool::kNull) {
@@ -54,21 +49,21 @@ void OrderBook::unlink(Index slot) {
 }
 
 bool OrderBook::remove(OrderId id) {
-  const auto found = index_.find(id);
-  if (found == index_.end()) return false;
-  unlink(found->second);
-  index_.erase(found);
+  const Index slot = index_.find(id);
+  if (slot == Pool::kNull) return false;
+  unlink(slot);
+  index_.erase(id);
   return true;
 }
 
 bool OrderBook::reduce(OrderId id, Qty by) {
-  const auto found = index_.find(id);
-  if (found == index_.end() || by == 0) return false;
-  RestingOrder& order = pool_[found->second].value;
+  const Index slot = index_.find(id);
+  if (slot == Pool::kNull || by == 0) return false;
+  RestingOrder& order = pool_[slot].value;
   if (by > order.qty) return false;
   if (by == order.qty) {
-    unlink(found->second);
-    index_.erase(found);
+    unlink(slot);
+    index_.erase(id);
     return true;
   }
 
@@ -78,8 +73,8 @@ bool OrderBook::reduce(OrderId id, Qty by) {
 }
 
 const RestingOrder* OrderBook::find(OrderId id) const {
-  const auto found = index_.find(id);
-  return found == index_.end() ? nullptr : &pool_[found->second].value;
+  const Index slot = index_.find(id);
+  return slot == Pool::kNull ? nullptr : &pool_[slot].value;
 }
 
 std::optional<Price> OrderBook::best_price(Side side) const {
@@ -143,8 +138,7 @@ bool OrderBook::check_invariants() const {
         sum += o.qty;
         ++count;
         ++orders_in_levels;
-        const auto found = index_.find(o.id);
-        if (found == index_.end() || found->second != i) ok = false;
+        if (index_.find(o.id) != i) ok = false;
       }
       if (level.tail != prev || count != level.count || sum != level.total_qty) ok = false;
       return ok;

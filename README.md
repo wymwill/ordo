@@ -28,8 +28,9 @@ Command ──► MatchingEngine ──► Event
 ```
 
 * **Commands in, events out.** New, cancel and modify commands go in; trades, book updates and
-  rejects come out through an `EventSink`. No clocks or randomness inside the engine, so any
-  run can be replayed exactly.
+  rejects come out through a sink, a template parameter of the engine (or the virtual
+  `EventSink` interface where flexibility matters more than speed). No clocks or randomness
+  inside the engine, so any run can be replayed exactly.
 * **The book is storage, not policy.** `OrderBook` stores resting orders and answers best price,
   queue front and depth. Only the engine decides what trades, which lets the feed replay reuse
   the same book to rebuild another venue's state.
@@ -98,6 +99,8 @@ Throughput is ns per command (fastest of 11 runs; the median is in the results f
 |---|---:|---:|---:|---|
 | Price ladder replaces `std::map` levels | 39.8 ns | 37.9 ns | 0.89 → 0.87 | [2026-11-30](benchmarks/results/2026-11-30-price-ladder-apple-m5-pro.md) |
 | Order pool + intrusive level queues | 56.9 ns | 35.4 ns | 0.87 → 0 | [2026-12-02](benchmarks/results/2026-12-02-order-pool-apple-m5-pro.md) |
+| Open-addressing id index | 35.1 ns | 33.2 ns | 0 → 0 | [2026-12-04](benchmarks/results/2026-12-04-flat-index-apple-m5-pro.md) |
+| Event sink as a template parameter (no virtual call) | 33.2 ns | 27.4 ns | 0 → 0 | [2026-12-04](benchmarks/results/2026-12-04-flat-index-apple-m5-pro.md) |
 
 The price ladder keeps each side's levels in a contiguous array indexed by price offset, with an
 occupancy bitmap to find the next level and an ordered overflow for far-away quotes. The flow
@@ -111,6 +114,19 @@ FIFO), so adding, filling and cancelling an order touch no allocator. The id ind
 nodes through a pool resource. Both builds ran in the same loaded session, in which the base was
 slower than on Nov 30; within the session the pool is 38% faster and its 11 runs stay within
 35.4-35.9 ns.
+
+The id index (order id to pool slot) is now one flat open-addressing table: linear probing over
+a power-of-two array kept at most half full, with backward-shift deletion so churn leaves no
+tombstones. A lookup is a multiply, a shift and usually one cache line, instead of a bucket array
+plus a node. The engine is a template over its event sink, `BasicMatchingEngine<Sink>`: with a
+concrete sink each event is an inlined call that receives the concrete event struct, so there is
+no virtual call and no `std::variant` built per event. `MatchingEngine` remains as the
+virtual-`EventSink` instance for tests and tools. Runs interleaved in one session, medians agree
+with the fastest runs (35.4 → 33.4 → 27.5 ns); the second step is reproducible from one binary:
+
+```bash
+./build/release/apps/bench --virtual-sink   # same engine, events through the EventSink interface
+```
 
 ## NASDAQ replay
 

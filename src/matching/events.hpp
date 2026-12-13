@@ -74,8 +74,8 @@ struct LevelUpdate {
 using Event =
     std::variant<OrderAccepted, OrderRejected, Trade, OrderCancelled, OrderModified, LevelUpdate>;
 
-/// Where the engine sends events. A virtual call per event is the simple choice for now;
-/// measuring its cost against a template parameter is a possible experiment.
+/// Runtime-polymorphic event destination: one virtual call per event, each event wrapped in an
+/// Event. MatchingEngine uses it; BasicMatchingEngine<S> with a concrete sink avoids both.
 class EventSink {
  public:
   virtual ~EventSink() = default;

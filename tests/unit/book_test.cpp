@@ -7,9 +7,12 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <random>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "book/id_index.hpp"
 #include "book/order_book.hpp"
 #include "book/order_pool.hpp"
 #include "printing.hpp"
@@ -494,5 +497,82 @@ TEST_SUITE("book.pool") {
     const auto b = pool.allocate(8);
     CHECK(pool[a].value == 7);
     CHECK(pool[b].value == 8);
+  }
+}
+
+TEST_SUITE("book: id index") {
+  using lob::book::IdIndex;
+
+  TEST_CASE("insert, find and erase") {
+    IdIndex index;
+    CHECK(index.empty());
+    CHECK(index.find(7) == IdIndex::kNoSlot);
+    CHECK(index.insert(7, 70));
+    CHECK(index.insert(0, 1));  // every id is a valid key, including 0 and the maximum
+    CHECK(index.insert(UINT64_MAX, 2));
+    CHECK(index.size() == 3);
+    CHECK(index.find(7) == 70);
+    CHECK(index.find(0) == 1);
+    CHECK(index.find(UINT64_MAX) == 2);
+    CHECK(index.find(8) == IdIndex::kNoSlot);
+
+    CHECK(index.erase(7));
+    CHECK_FALSE(index.erase(7));
+    CHECK(index.find(7) == IdIndex::kNoSlot);
+    CHECK(index.find(0) == 1);
+    CHECK(index.size() == 2);
+  }
+
+  TEST_CASE("a duplicate insert is refused and keeps the first value") {
+    IdIndex index;
+    CHECK(index.insert(5, 50));
+    CHECK_FALSE(index.insert(5, 51));
+    CHECK(index.find(5) == 50);
+    CHECK(index.size() == 1);
+  }
+
+  TEST_CASE("grows past its initial size and keeps every entry") {
+    IdIndex index{4};
+    const std::size_t initial = index.bucket_count();
+    for (std::uint32_t i = 0; i < 10'000; ++i) REQUIRE(index.insert(i * 1'000'003ULL, i));
+    CHECK(index.bucket_count() > initial);
+    CHECK(index.bucket_count() >= 2 * index.size());
+    for (std::uint32_t i = 0; i < 10'000; ++i) REQUIRE(index.find(i * 1'000'003ULL) == i);
+  }
+
+  TEST_CASE("does not grow under churn at a steady size") {
+    IdIndex index{1000};
+    const std::size_t buckets = index.bucket_count();
+    for (std::uint64_t id = 0; id < 200'000; ++id) {
+      REQUIRE(index.insert(id, static_cast<std::uint32_t>(id)));
+      if (id >= 1000) REQUIRE(index.erase(id - 1000));
+    }
+    CHECK(index.size() == 1000);
+    CHECK(index.bucket_count() == buckets);
+    for (std::uint64_t id = 199'000; id < 200'000; ++id) CHECK(index.find(id) == id);
+  }
+
+  TEST_CASE("matches std::unordered_map under random insert and erase") {
+    // Small key range so probe runs collide, wrap around the table and get erased from the
+    // middle, which exercises backward-shift deletion.
+    IdIndex index;
+    std::unordered_map<lob::OrderId, std::uint32_t> model;
+    std::mt19937_64 rng{42};
+    for (std::uint32_t step = 0; step < 200'000; ++step) {
+      const lob::OrderId id = rng() % 512;
+      if (rng() % 2 == 0) {
+        const bool inserted = model.try_emplace(id, step).second;
+        REQUIRE(index.insert(id, step) == inserted);
+      } else {
+        REQUIRE(index.erase(id) == (model.erase(id) == 1));
+      }
+      REQUIRE(index.size() == model.size());
+      if (step % 1000 == 0) {
+        for (lob::OrderId k = 0; k < 512; ++k) {
+          const auto it = model.find(k);
+          REQUIRE(index.find(k) == (it == model.end() ? IdIndex::kNoSlot : it->second));
+        }
+      }
+    }
   }
 }

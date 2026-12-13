@@ -52,6 +52,15 @@ class NullSink final : public matching::EventSink {
   std::uint64_t events = 0;
 };
 
+/// Non-virtual sink for BasicMatchingEngine.
+struct DirectNullSink {
+  template <class E>
+  void on_event(const E&) {
+    ++events;
+  }
+  std::uint64_t events = 0;
+};
+
 /// Adds `n` orders over 20 prices per side, reduces some, then removes them all.
 void churn(book::OrderBook& book, OrderId first_id, std::size_t n) {
   for (std::size_t i = 0; i < n; ++i) {
@@ -104,12 +113,22 @@ TEST_SUITE("allocations") {
       }
     }
 
-    NullSink sink;
-    matching::MatchingEngine engine{sink};
-    for (std::size_t i = 0; i < kWarmup; ++i) engine.apply(commands[i]);
-    const std::uint64_t before = g_allocations;
-    for (std::size_t i = kWarmup; i < commands.size(); ++i) engine.apply(commands[i]);
-    CHECK(g_allocations - before == 0);
-    CHECK(sink.events > kMeasured);
+    const auto check_engine = [&]<class Sink, class Engine>(Sink& sink, Engine& engine) {
+      for (std::size_t i = 0; i < kWarmup; ++i) engine.apply(commands[i]);
+      const std::uint64_t before = g_allocations;
+      for (std::size_t i = kWarmup; i < commands.size(); ++i) engine.apply(commands[i]);
+      CHECK(g_allocations - before == 0);
+      CHECK(sink.events > kMeasured);
+    };
+    SUBCASE("virtual sink") {
+      NullSink sink;
+      matching::MatchingEngine engine{sink};
+      check_engine(sink, engine);
+    }
+    SUBCASE("direct sink") {
+      DirectNullSink sink;
+      matching::BasicMatchingEngine<DirectNullSink> engine{sink};
+      check_engine(sink, engine);
+    }
   }
 }

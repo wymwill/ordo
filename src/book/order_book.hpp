@@ -3,12 +3,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
-#include <memory_resource>
 #include <optional>
 #include <span>
-#include <unordered_map>
 
+#include "book/id_index.hpp"
 #include "book/order_pool.hpp"
 #include "book/price_ladder.hpp"
 #include "core/types.hpp"
@@ -40,9 +38,9 @@ struct LevelView {
 /// "Not crossed" is NOT a book invariant: the engine guarantees it for its own book, but a
 /// feed may legitimately show a crossed book for a moment.
 ///
-/// Memory: orders live in a slot pool and each level chains its orders through the slots, and
-/// the id index draws its nodes from a recycling pool. Once the book has seen its peak number of
-/// resting orders and price range, add/remove/reduce do not allocate.
+/// Memory: orders live in a slot pool, each level chains its orders through the slots, and the
+/// id index is one flat open-addressing table. Once the book has seen its peak number of resting
+/// orders and price range, add/remove/reduce do not allocate.
 class OrderBook {
  public:
   static constexpr std::size_t kDefaultCapacity = 4096;
@@ -145,12 +143,12 @@ class OrderBook {
   /// Unlinks the order in `slot` from its level (erasing the level if it empties) and frees it.
   void unlink(Index slot);
 
+  static_assert(IdIndex::kNoSlot == Pool::kNull);
+
   Pool pool_;
   BidLevels bids_;
   AskLevels asks_;
-  /// Recycles freed index nodes. Held by pointer so the book stays movable.
-  std::unique_ptr<std::pmr::unsynchronized_pool_resource> index_memory_;
-  std::pmr::unordered_map<OrderId, Index> index_;  ///< Order id -> pool slot.
+  IdIndex index_;  ///< Order id -> pool slot.
 };
 
 }  // namespace lob::book
