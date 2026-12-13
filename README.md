@@ -17,6 +17,7 @@ is deterministic: the same sequence of commands always produces the same sequenc
 | Event ledger and invariants | volume is conserved, every trade is legal and the book is internally consistent, checked after every one of those 10M commands | **done** |
 | NASDAQ book replay | all 10 levels of both sides equal NASDAQ's after every message: **2,110,860 messages, 100% match** across AAPL, AMZN, GOOG, INTC and MSFT (LOBSTER, 21 June 2012) | **done** |
 | Latency benchmark | per-command latency and throughput on 1M synthetic commands: **65 ns per command (15.4M/s), p99 209 ns** | **done** (baseline) |
+| Lock-free SPSC ring | two-thread stress tests: 4.2M messages arrive whole, in order, none lost or duplicated, at capacities 1, 64 and 4096; clean under ThreadSanitizer | **done** |
 
 ## Design
 
@@ -59,6 +60,12 @@ Differential run behind the verification table (any seed reproduces exactly):
 ```
 
 Last run: `PASS`, 129 s on an Apple M5 Pro with Apple clang 21 (Release).
+
+Concurrency tests under ThreadSanitizer (instead of ASan, which it cannot be combined with):
+
+```bash
+cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan
+```
 
 ## Performance
 
@@ -128,6 +135,31 @@ with the fastest runs (35.4 → 33.4 → 27.5 ns); the second step is reproducib
 ./build/release/apps/bench --virtual-sink   # same engine, events through the EventSink interface
 ```
 
+### SPSC ring buffer
+
+`SpscRing<T>` (`src/core/spsc_ring.hpp`) is a bounded lock-free queue that hands messages from
+one thread to another. Head and tail live on separate 128-byte blocks, and each
+side keeps a cached copy of the other's index, reloading it only when the ring looks full or
+empty. The benchmark runs the same code with and without those choices, two threads, 20M items
+through 1024 slots (median of 5 runs), and 1M round trips with one message in flight:
+
+| Ring | 8 B items | 64 B items | Round trip p50 | p99 | p99.9 |
+|---|---:|---:|---:|---:|---:|
+| head and tail on one line, no cached index | 73.9 ns | 79.9 ns | 209 ns | 291 ns | 375 ns |
+| separate lines, no cached index | 71.2 ns | 77.8 ns | 209 ns | 292 ns | 375 ns |
+| **`SpscRing`: separate lines + cached index** | **8.2 ns** | **53.0 ns** | **125 ns** | **250 ns** | **250 ns** |
+
+```bash
+./build/release/apps/bench_spsc --out benchmarks/results/spsc.md
+```
+
+* The cached index is what pays (about 8x): without it every operation reads the other core's
+  index line. Padding alone gains little because that line is truly shared, not falsely.
+* 64-byte messages are bounded by moving the payload lines between cores (two per 128-byte line).
+* Threads are not pinned on macOS. Round-trip samples include one clock read and are multiples of
+  the 41.7 ns tick; one way is about half. Full output and a second run:
+  [2026-12-12](benchmarks/results/2026-12-12-spsc-ring-apple-m5-pro.md).
+
 ## NASDAQ replay
 
 Market data is never committed. LOBSTER sample files require a request on lobsterdata.com.
@@ -159,11 +191,11 @@ ctest --preset release -R golden_lobster
 
 | Path | Purpose |
 |---|---|
-| `src/core` | Vocabulary types (ticks, quantities, ids, side), clock |
+| `src/core` | Vocabulary types (ticks, quantities, ids, side), clock, lock-free SPSC ring |
 | `src/book` | Price levels, order storage, top-of-book and depth queries |
 | `src/matching` | Commands, events, matching rules |
 | `src/feed` | LOBSTER parser and replay into an order book |
 | `src/risk`, `src/journal`, `src/protocol`, `src/net` | Interfaces for pre-trade risk, an input journal, a binary protocol and networking (not implemented) |
-| `apps/` | `replay`, plus `exchange`, `bench`, `book_viewer` (not implemented) |
+| `apps/` | `replay`, `bench` (engine), `bench_spsc` (SPSC ring), plus `exchange`, `book_viewer` (not implemented) |
 | `tests/` | `unit/`, `randomized/` (differential), `support/` (ledger, printing), `golden/`, `fuzz/` |
 | `tools/` | Data preparation scripts |

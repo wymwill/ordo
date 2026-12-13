@@ -11,5 +11,10 @@ if(LOB_BUILD_TESTS)
   target_link_libraries(bench PRIVATE lob_test_support)
 endif()
 
+# SPSC ring throughput and round-trip latency between two threads.
+find_package(Threads REQUIRED)
+add_executable(bench_spsc bench/spsc_main.cpp)
+target_link_libraries(bench_spsc PRIVATE lob_core Threads::Threads)
+
 add_executable(book_viewer book_viewer/main.cpp)
 target_link_libraries(book_viewer PRIVATE lob_book)

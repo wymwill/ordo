@@ -32,6 +32,15 @@
         "LOB_WERROR": "ON"
       },
       "binaryDir": "${sourceDir}/build/ci-release"
+    },
+    {
+      "name": "tsan",
+      "displayName": "Debug (ThreadSanitizer)",
+      "inherits": "debug",
+      "binaryDir": "${sourceDir}/build/tsan",
+      "cacheVariables": {
+        "LOB_TSAN": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -50,6 +59,13 @@
     {
       "name": "ci-release",
       "configurePreset": "ci-release"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
+      "targets": [
+        "test_spsc_ring"
+      ]
     }
   ],
   "testPresets": [
@@ -79,6 +95,18 @@
       "configurePreset": "ci-release",
       "output": {
         "outputOnFailure": true
+      }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "name": "spsc"
+        }
       }
     }
   ]
