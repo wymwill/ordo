@@ -195,7 +195,8 @@ ctest --preset release -R golden_lobster
 | `src/book` | Price levels, order storage, top-of-book and depth queries |
 | `src/matching` | Commands, events, matching rules |
 | `src/feed` | LOBSTER parser and replay into an order book |
-| `src/risk`, `src/journal`, `src/protocol`, `src/net` | Interfaces for pre-trade risk, an input journal, a binary protocol and networking (not implemented) |
+| `src/protocol` | Binary order-entry messages: fixed-size little-endian codec with partial-read and malformed-input handling |
+| `src/risk`, `src/journal`, `src/net` | Interfaces for pre-trade risk, an input journal and networking (not implemented) |
 | `apps/` | `replay`, `bench` (engine), `bench_spsc` (SPSC ring), plus `exchange`, `book_viewer` (not implemented) |
 | `tests/` | `unit/`, `randomized/` (differential), `support/` (ledger, printing), `golden/`, `fuzz/` |
 | `tools/` | Data preparation scripts |

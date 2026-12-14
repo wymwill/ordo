@@ -24,6 +24,14 @@ struct DecodeResult {
 };
 
 /// Decodes the FIRST message at the front of `bytes`. Never reads past bytes.size().
+/// Rules, checked in this order:
+///   * fewer than sizeof(MsgHeader) bytes -> NeedMore
+///   * unknown type, `length` != the type's size, or nonzero header reserved bytes -> Malformed
+///   * fewer than `length` bytes -> NeedMore
+///   * NewOrder: side not 0/1, order_type not a matching::OrderType, or nonzero reserved bytes;
+///     Modify: nonzero reserved bytes -> Malformed
+///   * otherwise Ok with `consumed` = `length`.
+/// Sequence gaps and business rules (qty, price, ids) are checked by the caller and the engine.
 [[nodiscard]] DecodeResult decode(std::span<const std::byte> bytes);
 
 /// Encodes `command` with sequence number `seq` into `out`.
