@@ -25,7 +25,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }} --parallel
 
       - name: Test
-        run: ctest --preset ${{ matrix.preset }}
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
 
       - name: Long differential run (2M commands)
         if: matrix.preset == 'ci-release'

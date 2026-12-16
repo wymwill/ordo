@@ -24,5 +24,5 @@ target_link_libraries(lob_protocol PUBLIC lob_matching)
 add_library(lob_feed STATIC feed/apply.cpp feed/lobster.cpp feed/lobster_book.cpp feed/itch.cpp)
 target_link_libraries(lob_feed PUBLIC lob_book)
 
-add_library(lob_net STATIC net/tcp_gateway.cpp net/udp_publisher.cpp)
+add_library(lob_net STATIC net/poller.cpp net/tcp_gateway.cpp net/udp_publisher.cpp)
 target_link_libraries(lob_net PUBLIC lob_protocol)
