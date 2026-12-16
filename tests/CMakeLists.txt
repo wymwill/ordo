@@ -7,7 +7,7 @@ target_include_directories(lob_test_support PUBLIC support)
 target_link_libraries(lob_test_support PUBLIC lob_matching)
 
 # One unit-test executable per module: test_<module> from unit/<module>_test.cpp.
-foreach(module core book matching risk journal protocol feed net)
+foreach(module core book matching risk journal protocol feed net exchange)
   add_executable(test_${module} unit/${module}_test.cpp)
   target_link_libraries(test_${module} PRIVATE lob_test_main lob_${module})
   add_test(NAME test_${module} COMMAND test_${module})
