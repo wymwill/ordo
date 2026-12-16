@@ -18,6 +18,7 @@ is deterministic: the same sequence of commands always produces the same sequenc
 | NASDAQ book replay | all 10 levels of both sides equal NASDAQ's after every message: **2,110,860 messages, 100% match** across AAPL, AMZN, GOOG, INTC and MSFT (LOBSTER, 21 June 2012) | **done** |
 | Latency benchmark | per-command latency and throughput on 1M synthetic commands: **65 ns per command (15.4M/s), p99 209 ns** | **done** (baseline) |
 | Lock-free SPSC ring | two-thread stress tests: 4.2M messages arrive whole, in order, none lost or duplicated, at capacities 1, 64 and 4096; clean under ThreadSanitizer | **done** |
+| Threaded exchange | end to end over loopback sockets: orders in over TCP come out as sequenced trade and level-update datagrams; a 1,000-order burst through 64-slot rings arrives complete and in order; clean under ThreadSanitizer | **done** |
 
 ## Design
 
@@ -36,7 +37,19 @@ Command ──► MatchingEngine ──► Event
   queue front and depth. Only the engine decides what trades, which lets the feed replay reuse
   the same book to rebuild another venue's state.
 * **One-way dependencies,** enforced by CMake: `core ← book ← matching ← risk / journal /
-  protocol ← net`, with `feed` depending only on `book`.
+  protocol ← net ← exchange`, with `feed` depending only on `book`.
+
+The exchange process runs each stage on its own thread, joined by lock-free SPSC rings:
+
+```
+TCP clients ──► gateway thread ──SPSC──► matching thread ──SPSC──► publisher thread ──► UDP
+                (poll, decode,           (engine.apply)            (encode, send trades
+                 sequence check)                                    and level updates)
+```
+
+Each thread owns its stage outright (sockets, engine, publisher), so the rings are the only
+shared state and nothing on the path takes a lock. A full ring makes the stage before it wait,
+which reaches clients as TCP flow control. Threads can be pinned to cores on Linux.
 
 ## Build and test
 
@@ -135,6 +148,31 @@ with the fastest runs (35.4 → 33.4 → 27.5 ns); the second step is reproducib
 ./build/release/apps/bench --virtual-sink   # same engine, events through the EventSink interface
 ```
 
+### Tick-to-trade
+
+The whole exchange over loopback sockets: a client sends a crossing order over TCP and waits for
+the Trade datagram it causes, through the gateway, matching and publisher threads. One order in
+flight at a time, 100k samples after 10k warm-up. The socket baseline is the same client against
+one thread that reads each message from TCP and immediately sends a datagram: the cost of the
+kernel path alone.
+
+| Path (Apple M5 Pro, three runs) | p50 | p90 | p99 | p99.9 |
+|---|---:|---:|---:|---:|
+| Socket baseline: TCP read → UDP send, one thread | 18.5 µs | 19.2-19.4 µs | 23-39 µs | 38-66 µs |
+| **Exchange: gateway → matching → publisher** | **18.3-19.5 µs** | 23-33 µs | 42-62 µs | 70-119 µs |
+
+```bash
+./build/release/apps/bench_tick_to_trade --out benchmarks/results/tick-to-trade.md
+```
+
+* At the median the exchange is within 1 µs of the bare socket path: on macOS the loopback TCP
+  and UDP stacks take nearly all of the 18 µs, and the engine itself takes about 27 ns per
+  command (see Performance above).
+* The tail is wider because three spinning threads must each hold a core and macOS cannot pin
+  them; runs were taken with a load average of about 3. `--cpus G,M,P` pins on Linux, where
+  isolated cores and kernel-bypass networking would be the next steps. Full output:
+  [2026-12-16](benchmarks/results/2026-12-16-tick-to-trade-apple-m5-pro.md).
+
 ### SPSC ring buffer
 
 `SpscRing<T>` (`src/core/spsc_ring.hpp`) is a bounded lock-free queue that hands messages from
@@ -187,6 +225,14 @@ Replay one day, or every day in `data/lobster/`:
 ctest --preset release -R golden_lobster
 ```
 
+Print the depth ladder after any number of messages, or of a book built from generated flow:
+
+```bash
+./build/release/apps/book_viewer --lobster data/lobster/AMZN_2012-06-21_34200000_57600000_message_10.csv \
+                                 data/lobster/AMZN_2012-06-21_34200000_57600000_orderbook_10.csv --rows 50000
+./build/release/apps/book_viewer --generate --seed 1 --ops 100000
+```
+
 ## Layout
 
 | Path | Purpose |
@@ -195,9 +241,10 @@ ctest --preset release -R golden_lobster
 | `src/book` | Price levels, order storage, top-of-book and depth queries |
 | `src/matching` | Commands, events, matching rules |
 | `src/feed` | LOBSTER parser and replay into an order book |
-| `src/protocol` | Binary order-entry messages: fixed-size little-endian codec with partial-read and malformed-input handling |
+| `src/protocol` | Binary order-entry and market-data messages: fixed-size little-endian codecs with partial-read and malformed-input handling |
 | `src/net` | Non-blocking TCP order gateway (kqueue on macOS, epoll on Linux) and UDP multicast publisher |
+| `src/exchange` | Gateway, matching and publisher threads joined by SPSC rings; thread pinning |
 | `src/risk`, `src/journal` | Interfaces for pre-trade risk and an input journal (not implemented) |
-| `apps/` | `replay`, `bench` (engine), `bench_spsc` (SPSC ring), plus `exchange`, `book_viewer` (not implemented) |
+| `apps/` | `exchange`, `replay`, `book_viewer` (depth ladder of a generated or replayed book), `bench` (engine), `bench_spsc` (SPSC ring), `bench_tick_to_trade` |
 | `tests/` | `unit/`, `randomized/` (differential), `support/` (ledger, printing), `golden/`, `fuzz/` |
 | `tools/` | Data preparation scripts |
