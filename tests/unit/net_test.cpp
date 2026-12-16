@@ -10,11 +10,13 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <variant>
@@ -31,6 +33,12 @@ using namespace std::chrono_literals;
 namespace {
 
 using Bytes = std::vector<std::byte>;
+
+// A write to a closed socket should fail a check with context, not kill the test binary.
+[[maybe_unused]] const bool kIgnoreSigpipe = [] {
+  std::signal(SIGPIPE, SIG_IGN);
+  return true;
+}();
 
 #if defined(MSG_NOSIGNAL)
 constexpr int kSendFlags = MSG_NOSIGNAL;
@@ -380,9 +388,15 @@ TEST_CASE("udp: multicast loopback (skipped when multicast is unavailable)") {
     MESSAGE("skipped: cannot join a multicast group on this host");
     return;
   }
-  UdpPublisher publisher(kGroup, receiver.port);
+  std::unique_ptr<UdpPublisher> publisher;
+  try {
+    publisher = std::make_unique<UdpPublisher>(kGroup, receiver.port);
+  } catch (const std::system_error& e) {
+    MESSAGE("skipped: cannot open a multicast sender on this host: " << e.what());
+    return;
+  }
   const Bytes d = pattern(64, 9);
-  if (!publisher.publish(d)) {
+  if (!publisher->publish(d)) {
     MESSAGE("skipped: no multicast route on this host");
     return;
   }

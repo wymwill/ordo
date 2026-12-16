@@ -25,13 +25,13 @@ Poller::Poller() : fd_(::kqueue()) {
 }
 
 void Poller::add(int fd) {
-  struct kevent change{};
+  struct kevent change;  // EV_SET fills every field
   EV_SET(&change, fd, EVFILT_READ, EV_ADD, 0, 0, nullptr);
   if (::kevent(fd_, &change, 1, nullptr, 0, nullptr) < 0) throw_errno("kevent add");
 }
 
 void Poller::remove(int fd) noexcept {
-  struct kevent change{};
+  struct kevent change;  // EV_SET fills every field
   EV_SET(&change, fd, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
   (void)::kevent(fd_, &change, 1, nullptr, 0, nullptr);
 }

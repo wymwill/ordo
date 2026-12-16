@@ -14,6 +14,13 @@
 namespace lob::net {
 namespace {
 
+// A failed send must return false, never raise SIGPIPE.
+#if defined(MSG_NOSIGNAL)
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
+
 [[noreturn]] void throw_errno(int fd, const char* what) {
   const int err = errno;
   if (fd >= 0) ::close(fd);
@@ -36,6 +43,12 @@ UdpPublisher::UdpPublisher(std::string_view group, std::uint16_t port) {
   const int flags = ::fcntl(fd, F_GETFL, 0);
   if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) throw_errno(fd, "fcntl");
 
+#if defined(SO_NOSIGPIPE)
+  const int one = 1;
+  if (::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) < 0) {
+    throw_errno(fd, "SO_NOSIGPIPE");
+  }
+#endif
   if (IN_MULTICAST(ntohl(addr.sin_addr.s_addr))) {
     const unsigned char ttl = 1;
     const unsigned char loop = 1;
@@ -59,7 +72,7 @@ UdpPublisher::~UdpPublisher() {
 
 bool UdpPublisher::publish(std::span<const std::byte> datagram) {
   for (;;) {
-    const ssize_t n = ::send(fd_, datagram.data(), datagram.size(), 0);
+    const ssize_t n = ::send(fd_, datagram.data(), datagram.size(), kSendFlags);
     if (n >= 0) return static_cast<std::size_t>(n) == datagram.size();
     if (errno != EINTR) return false;  // EAGAIN/ENOBUFS (full), EMSGSIZE, ECONNREFUSED, ...
   }
