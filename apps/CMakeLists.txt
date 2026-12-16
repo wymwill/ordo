@@ -1,5 +1,9 @@
 add_executable(exchange exchange/main.cpp)
-target_link_libraries(exchange PRIVATE lob_net lob_risk lob_journal)
+target_link_libraries(exchange PRIVATE lob_exchange)
+
+# Tick-to-trade: client order over TCP -> trade datagram back over UDP, through all three threads.
+add_executable(bench_tick_to_trade bench/tick_to_trade_main.cpp)
+target_link_libraries(bench_tick_to_trade PRIVATE lob_exchange)
 
 add_executable(replay replay/main.cpp)
 target_link_libraries(replay PRIVATE lob_feed)
@@ -17,4 +21,4 @@ add_executable(bench_spsc bench/spsc_main.cpp)
 target_link_libraries(bench_spsc PRIVATE lob_core Threads::Threads)
 
 add_executable(book_viewer book_viewer/main.cpp)
-target_link_libraries(book_viewer PRIVATE lob_book)
+target_link_libraries(book_viewer PRIVATE lob_matching lob_feed)
