@@ -1,7 +1,11 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
 #include <variant>
+#include <vector>
 
 #include "book/order_book.hpp"
 #include "feed/feed_event.hpp"
@@ -288,5 +292,263 @@ TEST_SUITE("feed: LobsterBook") {
     REQUIRE(lb.apply(FeedDelete{.id = 2, .qty = 5, .side = Side::Sell, .price = 101}));
     CHECK(lb.book().level_qty(Side::Sell, 101) == 10);
     CHECK(lb.untracked() == 0);
+  }
+}
+
+// parse_itch_message
+// Messages are written out byte by byte from the field tables of the ITCH 5.0 specification.
+
+namespace {
+
+using Bytes = std::vector<std::byte>;
+
+/// Builds a message from hex, e.g. hex("44 0001"). Spaces are ignored.
+Bytes hex(std::string_view text) {
+  const auto digit = [](char c) { return c <= '9' ? c - '0' : c - 'A' + 10; };
+  Bytes out;
+  int high = -1;
+  for (const char c : text) {
+    if (c == ' ') continue;
+    if (high < 0) {
+      high = digit(c);
+    } else {
+      out.push_back(static_cast<std::byte>(high * 16 + digit(c)));
+      high = -1;
+    }
+  }
+  return out;
+}
+
+//                              type locate track timestamp
+constexpr std::string_view kAdd =
+    "41 1F2E 0002 1F1E1D1C1B1A 0102030405060708 42 000003E8"
+    "4141504C20202020 0016E360";  // Buy 1000 AAPL at 150.0000
+constexpr std::string_view kAddMpid =
+    "46 0007 0000 000000000001 00000000000000FF 53 00000064"
+    "4D53465420202020 001E8480 4E534451";  // Sell 100 at 200
+constexpr std::string_view kExecuted =
+    "45 0007 0000 000000000001 0102030405060708 0000012C 1112131415161718";
+constexpr std::string_view kExecutedWithPrice =
+    "43 0007 0000 000000000001 0102030405060708 0000012C 1112131415161718 4E 0016E361";
+constexpr std::string_view kCancel = "58 0007 0000 000000000001 0102030405060708 00000032";
+constexpr std::string_view kDelete = "44 0007 0000 000000000001 0102030405060708";
+constexpr std::string_view kReplace =
+    "55 0007 0000 000000000001 0102030405060708 1112131415161718 000001F4 0016E2FC";
+
+struct KnownType {
+  char type;
+  std::size_t length;
+};
+
+/// Every message type of the specification that does not change the displayed book.
+constexpr std::array<KnownType, 16> kIgnoredTypes{{{'S', 12},
+                                                   {'R', 39},
+                                                   {'H', 25},
+                                                   {'Y', 20},
+                                                   {'L', 26},
+                                                   {'V', 35},
+                                                   {'W', 12},
+                                                   {'K', 28},
+                                                   {'J', 35},
+                                                   {'h', 21},
+                                                   {'P', 44},
+                                                   {'Q', 40},
+                                                   {'B', 19},
+                                                   {'I', 50},
+                                                   {'N', 20},
+                                                   {'O', 48}}};
+
+Bytes blank(KnownType known) {
+  Bytes message(known.length, std::byte{0});
+  message[0] = static_cast<std::byte>(known.type);
+  message[2] = std::byte{9};
+  return message;
+}
+
+}  // namespace
+
+TEST_SUITE("feed: parse_itch_message") {
+  TEST_CASE("A is an add, every field big-endian") {
+    const Bytes message = hex(kAdd);
+    REQUIRE(message.size() == 36);
+    FeedEvent out;
+    std::uint16_t locate = 0;
+    REQUIRE(parse_itch_message(message, out, locate) == ParseStatus::Ok);
+    const auto* add = std::get_if<FeedAdd>(&out);
+    REQUIRE(add != nullptr);
+    CHECK(add->id == 0x0102030405060708ULL);
+    CHECK(add->side == Side::Buy);
+    CHECK(add->qty == 1000);
+    CHECK(add->price == 1'500'000);  // $150.0000 x 10000
+    CHECK(locate == 0x1F2E);
+  }
+
+  TEST_CASE("F is an add with a market participant id") {
+    const Bytes message = hex(kAddMpid);
+    REQUIRE(message.size() == 40);
+    FeedEvent out;
+    std::uint16_t locate = 0;
+    REQUIRE(parse_itch_message(message, out, locate) == ParseStatus::Ok);
+    const auto* add = std::get_if<FeedAdd>(&out);
+    REQUIRE(add != nullptr);
+    CHECK(add->id == 255);
+    CHECK(add->side == Side::Sell);
+    CHECK(add->qty == 100);
+    CHECK(add->price == 2'000'000);
+    CHECK(locate == 7);
+  }
+
+  TEST_CASE("E and C are executions of the named order") {
+    for (const auto text : {kExecuted, kExecutedWithPrice}) {
+      const Bytes message = hex(text);
+      CAPTURE(message.size());
+      FeedEvent out;
+      std::uint16_t locate = 0;
+      REQUIRE(parse_itch_message(message, out, locate) == ParseStatus::Ok);
+      const auto* red = std::get_if<FeedReduce>(&out);
+      REQUIRE(red != nullptr);
+      CHECK(red->id == 0x0102030405060708ULL);
+      CHECK(red->qty == 300);
+      CHECK(red->is_execution);
+      CHECK(red->price == 0);  // C carries the execution price, which is not the order's price
+      CHECK(locate == 7);
+    }
+  }
+
+  TEST_CASE("X is a partial cancel") {
+    FeedEvent out;
+    std::uint16_t locate = 0;
+    REQUIRE(parse_itch_message(hex(kCancel), out, locate) == ParseStatus::Ok);
+    const auto* red = std::get_if<FeedReduce>(&out);
+    REQUIRE(red != nullptr);
+    CHECK(red->id == 0x0102030405060708ULL);
+    CHECK(red->qty == 50);
+    CHECK_FALSE(red->is_execution);
+    CHECK(locate == 7);
+  }
+
+  TEST_CASE("D deletes the order") {
+    FeedEvent out;
+    std::uint16_t locate = 0;
+    REQUIRE(parse_itch_message(hex(kDelete), out, locate) == ParseStatus::Ok);
+    const auto* del = std::get_if<FeedDelete>(&out);
+    REQUIRE(del != nullptr);
+    CHECK(del->id == 0x0102030405060708ULL);
+    CHECK(locate == 7);
+  }
+
+  TEST_CASE("U replaces the order under a new id") {
+    FeedEvent out;
+    std::uint16_t locate = 0;
+    REQUIRE(parse_itch_message(hex(kReplace), out, locate) == ParseStatus::Ok);
+    const auto* rep = std::get_if<FeedReplace>(&out);
+    REQUIRE(rep != nullptr);
+    CHECK(rep->old_id == 0x0102030405060708ULL);
+    CHECK(rep->new_id == 0x1112131415161718ULL);
+    CHECK(rep->qty == 500);
+    CHECK(rep->price == 1'499'900);
+    CHECK(locate == 7);
+  }
+
+  TEST_CASE("prices and quantities above 2^31 stay positive") {
+    Bytes message = hex(kAdd);
+    for (std::size_t i = 20; i < 24; ++i) message[i] = std::byte{0xFF};
+    for (std::size_t i = 32; i < 36; ++i) message[i] = std::byte{0xFF};
+    FeedEvent out;
+    std::uint16_t locate = 0;
+    REQUIRE(parse_itch_message(message, out, locate) == ParseStatus::Ok);
+    CHECK(std::get<FeedAdd>(out).qty == 4'294'967'295U);
+    CHECK(std::get<FeedAdd>(out).price == 4'294'967'295LL);
+  }
+
+  TEST_CASE("every other type of the specification is ignored, with its locate code") {
+    for (const KnownType known : kIgnoredTypes) {
+      CAPTURE(known.type);
+      FeedEvent out = FeedDelete{.id = 42};
+      std::uint16_t locate = 0;
+      CHECK(parse_itch_message(blank(known), out, locate) == ParseStatus::Ignored);
+      CHECK(locate == 9);
+      REQUIRE(std::holds_alternative<FeedDelete>(out));
+      CHECK(std::get<FeedDelete>(out).id == 42);
+    }
+  }
+
+  TEST_CASE("every truncation of every type is malformed and changes nothing") {
+    std::vector<Bytes> messages;
+    for (const auto text :
+         {kAdd, kAddMpid, kExecuted, kExecutedWithPrice, kCancel, kDelete, kReplace}) {
+      messages.push_back(hex(text));
+    }
+    for (const KnownType known : kIgnoredTypes) messages.push_back(blank(known));
+    for (const Bytes& message : messages) {
+      CAPTURE(static_cast<char>(message[0]));
+      for (std::size_t n = 0; n < message.size(); ++n) {
+        // An exact-size heap copy, so AddressSanitizer catches any read past the end.
+        const Bytes cut(message.begin(), message.begin() + static_cast<std::ptrdiff_t>(n));
+        FeedEvent out = FeedDelete{.id = 42};
+        std::uint16_t locate = 1234;
+        REQUIRE(parse_itch_message(cut, out, locate) == ParseStatus::Malformed);
+        REQUIRE(locate == 1234);
+        REQUIRE(std::holds_alternative<FeedDelete>(out));
+        REQUIRE(std::get<FeedDelete>(out).id == 42);
+      }
+    }
+  }
+
+  TEST_CASE("bytes after the message's fields are not read") {
+    Bytes message = hex(kDelete);
+    message.push_back(std::byte{0xAB});
+    FeedEvent out;
+    std::uint16_t locate = 0;
+    REQUIRE(parse_itch_message(message, out, locate) == ParseStatus::Ok);
+    CHECK(std::get<FeedDelete>(out).id == 0x0102030405060708ULL);
+  }
+
+  TEST_CASE("every type code outside the specification is malformed") {
+    constexpr std::string_view kKnown = "AFECXDUSRHYLVWKJhPQBINO";
+    for (int code = 0; code < 256; ++code) {
+      if (kKnown.find(static_cast<char>(code)) != std::string_view::npos) continue;
+      CAPTURE(code);
+      Bytes message(64, std::byte{0});
+      message[0] = static_cast<std::byte>(code);
+      FeedEvent out;
+      std::uint16_t locate = 1234;
+      CHECK(parse_itch_message(message, out, locate) == ParseStatus::Malformed);
+      CHECK(locate == 1234);
+    }
+  }
+
+  TEST_CASE("an add whose side is neither B nor S is malformed") {
+    for (const auto text : {kAdd, kAddMpid}) {
+      Bytes message = hex(text);
+      for (const char side : {'b', 's', ' ', '\0'}) {
+        message[19] = static_cast<std::byte>(side);
+        FeedEvent out;
+        std::uint16_t locate = 1234;
+        CHECK(parse_itch_message(message, out, locate) == ParseStatus::Malformed);
+        CHECK(locate == 1234);
+      }
+    }
+  }
+
+  TEST_CASE("parsed messages rebuild a book") {
+    book::OrderBook b;
+    const auto step = [&b](std::string_view text) {
+      FeedEvent event;
+      std::uint16_t locate = 0;
+      REQUIRE(parse_itch_message(hex(text), event, locate) == ParseStatus::Ok);
+      REQUIRE(feed::apply(event, b));
+    };
+    step(kAdd);       // buy 1000 at 150.00
+    step(kExecuted);  // -300
+    step(kCancel);    // -50
+    CHECK(b.level_qty(Side::Buy, 1'500'000) == 650);
+    step(kReplace);  // now 500 at 149.99 under a new id, still a buy
+    CHECK(b.find(0x0102030405060708ULL) == nullptr);
+    REQUIRE(b.find(0x1112131415161718ULL) != nullptr);
+    CHECK(b.best_price(Side::Buy) == 1'499'900);
+    CHECK(b.level_qty(Side::Buy, 1'499'900) == 500);
+    step("44 0007 0000 000000000002 1112131415161718");
+    CHECK(b.empty());
   }
 }
