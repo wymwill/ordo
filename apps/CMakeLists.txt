@@ -12,7 +12,12 @@ target_link_libraries(replay PRIVATE lob_feed)
 if(LOB_BUILD_TESTS)
   add_executable(bench bench/main.cpp ${PROJECT_SOURCE_DIR}/tests/randomized/order_flow.cpp)
   target_include_directories(bench PRIVATE ${PROJECT_SOURCE_DIR}/tests/randomized)
-  target_link_libraries(bench PRIVATE lob_test_support)
+  target_link_libraries(bench PRIVATE lob_test_support lob_risk)
+
+  # ITCH parser throughput on a synthetic stream.
+  add_executable(bench_itch bench/itch_main.cpp)
+  target_include_directories(bench_itch PRIVATE ${PROJECT_SOURCE_DIR}/tests/randomized)
+  target_link_libraries(bench_itch PRIVATE lob_feed lob_test_support)
 endif()
 
 # SPSC ring throughput and round-trip latency between two threads.

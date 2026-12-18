@@ -3,7 +3,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
+#include "book/id_index.hpp"
 #include "core/types.hpp"
 #include "matching/commands.hpp"
 
@@ -12,7 +14,7 @@ namespace lob::risk {
 struct RiskLimits {
   Qty max_order_qty{};              ///< Largest single order allowed.
   std::int64_t max_abs_position{};  ///< |net position| a client may reach, in lots.
-  Price price_band_ticks{};         ///< Max distance of a limit price from the reference price.
+  Price price_band_ticks{};  ///< Max distance of a limit price from the reference price; >= 0.
 };
 
 enum class RiskVerdict : std::uint8_t {
@@ -22,9 +24,12 @@ enum class RiskVerdict : std::uint8_t {
   OutsidePriceBand,
 };
 
+/// Holds each client's net position in an array, found through a flat hash index. check() never
+/// allocates; on_fill() only when the number of distinct clients outgrows its reserved room.
+/// Not synchronized: use it from one thread.
 class RiskChecker {
  public:
-  explicit RiskChecker(RiskLimits limits) : limits_(limits) {}
+  explicit RiskChecker(RiskLimits limits);
 
   /// Rules, checked in this order; the first failure is returned:
   ///   1. order.qty > max_order_qty                                        -> OrderTooLarge
@@ -43,7 +48,9 @@ class RiskChecker {
   [[nodiscard]] std::int64_t position(ClientId client) const;
 
  private:
-  [[maybe_unused]] RiskLimits limits_;
+  RiskLimits limits_;
+  book::IdIndex slots_;                  ///< client id -> index into positions_
+  std::vector<std::int64_t> positions_;  ///< net position, in lots
 };
 
 }  // namespace lob::risk

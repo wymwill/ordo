@@ -6,6 +6,7 @@
 // run replays the same commands into a fresh engine:
 //   1. latency: W warm-up commands untimed, then N commands each timed on its own
 //   2. throughput: the same W + N commands, the N timed as one batch, repeated R times
+//   3. risk: the flow's new orders through RiskChecker alone, timed as one batch, repeated R times
 // Per-command times include the cost of reading the clock; it is measured and reported, not
 // subtracted. This measures service time of a single-threaded engine called in a loop, so
 // there is no queueing and no coordinated omission to correct for.
@@ -21,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -30,6 +32,7 @@
 #include "ledger.hpp"
 #include "matching/matching_engine.hpp"
 #include "order_flow.hpp"
+#include "risk/risk_checker.hpp"
 
 // ---- allocation counter ----------------------------------------------------------------------
 // Replaces global new/delete in this binary only. A plain counter: the benchmark is
@@ -261,6 +264,104 @@ void measure(const Options& opt, const std::vector<Command>& commands, Measureme
   }
 }
 
+// ---- risk checks
+// ---------------------------------------------------------------------------------
+
+/// One new order as the risk checker sees it, with what it traded on arrival.
+struct RiskInput {
+  NewOrder order;
+  std::optional<Price> reference_price;  ///< last trade price before the order
+  Qty filled = 0;
+};
+
+struct TradeProbe {
+  template <class E>
+  void on_event(const E& event) {
+    if constexpr (std::is_same_v<E, Trade>) {
+      filled += event.qty;
+      last_price = event.price;
+    }
+  }
+  Qty filled = 0;
+  std::optional<Price> last_price;
+};
+
+/// The new orders of `commands`, spread over `clients` client ids.
+std::vector<RiskInput> risk_inputs(const std::vector<Command>& commands, std::uint32_t clients) {
+  std::vector<RiskInput> inputs;
+  TradeProbe probe;
+  BasicMatchingEngine<TradeProbe> engine{probe};
+  testing::Rng rng{1};
+  for (const Command& command : commands) {
+    RiskInput input;
+    input.reference_price = probe.last_price;
+    probe.filled = 0;
+    engine.apply(command);
+    if (const auto* order = std::get_if<NewOrder>(&command)) {
+      input.order = *order;
+      input.order.client = static_cast<ClientId>(1 + rng.below(clients));
+      input.filled = probe.filled;
+      inputs.push_back(input);
+    }
+  }
+  return inputs;
+}
+
+struct RiskResult {
+  std::uint32_t clients = 0;
+  std::size_t orders = 0;
+  double accepted_pct = 0;
+  double check_ns = 0;       ///< check() per order
+  double with_fills_ns = 0;  ///< check(), plus on_fill() for orders that traded, per order
+  std::uint64_t allocations = 0;
+};
+
+RiskResult measure_risk(const Options& opt, const std::vector<Command>& commands,
+                        std::uint32_t clients) {
+  // Limits the flow stays inside, apart from its invalid prices: an accepted order runs all rules.
+  const risk::RiskLimits limits{
+      .max_order_qty = 1'000, .max_abs_position = 1'000'000'000, .price_band_ticks = 100};
+  const std::vector<RiskInput> inputs = risk_inputs(commands, clients);
+  RiskResult result{.clients = clients, .orders = inputs.size()};
+  if (inputs.empty()) return result;
+  const auto per_order = [&](Clock::duration d) {
+    return std::chrono::duration<double, std::nano>(d).count() / static_cast<double>(inputs.size());
+  };
+  std::vector<double> check_ns;
+  std::vector<double> with_fills_ns;
+  std::uint64_t accepted = 0;
+  for (int r = 0; r < opt.reps; ++r) {
+    risk::RiskChecker checker{limits};
+    for (std::uint32_t c = 1; c <= clients; ++c) checker.on_fill(c, Side::Buy, 1);
+    const std::uint64_t allocs_before = g_allocations;
+    accepted = 0;
+    const auto t0 = Clock::now();
+    for (const RiskInput& in : inputs) {
+      accepted += checker.check(in.order, in.reference_price) == risk::RiskVerdict::Accept;
+    }
+    const auto t1 = Clock::now();
+    std::uint64_t accepted_again = 0;
+    for (const RiskInput& in : inputs) {
+      accepted_again += checker.check(in.order, in.reference_price) == risk::RiskVerdict::Accept;
+      if (in.filled > 0) checker.on_fill(in.order.client, in.order.side, in.filled);
+    }
+    const auto t2 = Clock::now();
+    result.allocations += g_allocations - allocs_before;
+    if (accepted != accepted_again) {
+      std::fprintf(stderr, "bench: risk verdicts differ between passes\n");
+      std::exit(1);
+    }
+    check_ns.push_back(per_order(t1 - t0));
+    with_fills_ns.push_back(per_order(t2 - t1));
+  }
+  std::sort(check_ns.begin(), check_ns.end());
+  std::sort(with_fills_ns.begin(), with_fills_ns.end());
+  result.check_ns = check_ns[check_ns.size() / 2];
+  result.with_fills_ns = with_fills_ns[with_fills_ns.size() / 2];
+  result.accepted_pct = 100.0 * static_cast<double>(accepted) / static_cast<double>(inputs.size());
+  return result;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -321,6 +422,19 @@ int main(int argc, char** argv) {
   appendf(report, "- fastest %.1f ns, slowest %.1f ns per command\n", m.ns_per_op.front(),
           m.ns_per_op.back());
   appendf(report, "\nchecksum %" PRIu64 "\n", m.checksum);
+
+  appendf(report, "\n## Pre-trade risk check (ns per order)\n\n");
+  appendf(report,
+          "RiskChecker alone, on the new orders of the same flow, one timed batch, median of %d. "
+          "The engine timings above do not include it.\n\n",
+          opt.reps);
+  appendf(report, "| Clients | Orders | Accepted | check | check + on_fill | allocs |\n");
+  appendf(report, "|---:|---:|---:|---:|---:|---:|\n");
+  for (const std::uint32_t clients : {4U, 1000U}) {
+    const RiskResult r = measure_risk(opt, commands, clients);
+    appendf(report, "| %u | %zu | %.1f%% | %.2f | %.2f | %" PRIu64 " |\n", r.clients, r.orders,
+            r.accepted_pct, r.check_ns, r.with_fills_ns, r.allocations);
+  }
 
   std::fputs(report.c_str(), stdout);
   if (!opt.out.empty()) {

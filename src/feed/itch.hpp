@@ -18,7 +18,9 @@ namespace lob::feed {
 ///   'U' order replace         -> FeedReplace
 ///   any other known type      -> Ignored
 /// `stock_locate` receives the message's instrument index so the caller can route it to
-/// the right book. Short buffers or unknown types -> Malformed.
+/// the right book. Short buffers, unknown types or an add whose side is not 'B' or 'S' ->
+/// Malformed. Bytes past the message's own fields are not read. `out` is written only on Ok and
+/// `stock_locate` only on Ok or Ignored. Prices are in the feed's units of 1/10000 dollar.
 ParseStatus parse_itch_message(std::span<const std::byte> message, FeedEvent& out,
                                std::uint16_t& stock_locate);
 

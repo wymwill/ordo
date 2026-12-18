@@ -19,6 +19,8 @@ is deterministic: the same sequence of commands always produces the same sequenc
 | Latency benchmark | per-command latency and throughput on 1M synthetic commands: **65 ns per command (15.4M/s), p99 209 ns** | **done** (baseline) |
 | Lock-free SPSC ring | two-thread stress tests: 4.2M messages arrive whole, in order, none lost or duplicated, at capacities 1, 64 and 4096; clean under ThreadSanitizer | **done** |
 | Threaded exchange | end to end over loopback sockets: orders in over TCP come out as sequenced trade and level-update datagrams; a 1,000-order burst through 64-slot rings arrives complete and in order; clean under ThreadSanitizer | **done** |
+| ITCH 5.0 parser | hand-encoded messages of all 23 types in NASDAQ's specification; every possible truncation of each is rejected without reading past the buffer (AddressSanitizer) | **done** |
+| Pre-trade risk checks | order size, worst-case position and price band, each tested at and one step past its limit, including extreme prices that would overflow a naive check | **done** (not yet wired into the exchange) |
 
 ## Design
 
@@ -198,6 +200,33 @@ through 1024 slots (median of 5 runs), and 1M round trips with one message in fl
   the 41.7 ns tick; one way is about half. Full output and a second run:
   [2026-12-12](benchmarks/results/2026-12-12-spsc-ring-apple-m5-pro.md).
 
+### ITCH parser
+
+`parse_itch_message` decodes NASDAQ's binary TotalView-ITCH 5.0 messages into book changes: one
+table lookup for the type's length, then big-endian loads at fixed offsets, with no allocation.
+Measured on a synthetic stream of 5M length-prefixed messages (154.5 MB, seed 1), single thread,
+Apple M5 Pro, median of 11 passes:
+
+| Pass | ns/message | Messages/s | GB/s |
+|---|---:|---:|---:|
+| framing only: walk the length prefixes | 2.7 | 369M | 11.4 |
+| **parse** | **9.7** | **103M** | **3.2** |
+| parse + apply to an order book | 27.2 | 36.8M | 1.1 |
+
+```bash
+./build/release/apps/bench_itch --out benchmarks/results/itch.md
+```
+
+The stream is generated in memory (40% adds, 40% deletes, 10% replaces, one instrument), so this is
+decoding speed, not a replay of a real NASDAQ day. Full output and a second run:
+[2026-12-18](benchmarks/results/2026-12-18-itch-risk-apple-m5-pro.md).
+
+### Pre-trade risk check
+
+`RiskChecker` costs about **3 ns per order**, or 4 ns including the position update after a fill,
+with 4 or 1,000 clients and no allocations. This is a batch average over 652k orders, reported by
+`bench` in its own section; the engine timings above do not include it.
+
 ## NASDAQ replay
 
 Market data is never committed. LOBSTER sample files require a request on lobsterdata.com.
@@ -240,11 +269,12 @@ Print the depth ladder after any number of messages, or of a book built from gen
 | `src/core` | Vocabulary types (ticks, quantities, ids, side), clock, lock-free SPSC ring |
 | `src/book` | Price levels, order storage, top-of-book and depth queries |
 | `src/matching` | Commands, events, matching rules |
-| `src/feed` | LOBSTER parser and replay into an order book |
+| `src/feed` | LOBSTER and NASDAQ ITCH 5.0 parsers, replay into an order book |
 | `src/protocol` | Binary order-entry and market-data messages: fixed-size little-endian codecs with partial-read and malformed-input handling |
 | `src/net` | Non-blocking TCP order gateway (kqueue on macOS, epoll on Linux) and UDP multicast publisher |
 | `src/exchange` | Gateway, matching and publisher threads joined by SPSC rings; thread pinning |
-| `src/risk`, `src/journal` | Interfaces for pre-trade risk and an input journal (not implemented) |
-| `apps/` | `exchange`, `replay`, `book_viewer` (depth ladder of a generated or replayed book), `bench` (engine), `bench_spsc` (SPSC ring), `bench_tick_to_trade` |
+| `src/risk` | Pre-trade checks: order size, position limit, price band (not yet called by the exchange) |
+| `src/journal` | Interface for an input journal (not implemented) |
+| `apps/` | `exchange`, `replay`, `book_viewer` (depth ladder of a generated or replayed book), `bench` (engine, risk check), `bench_spsc` (SPSC ring), `bench_itch` (ITCH parser), `bench_tick_to_trade` |
 | `tests/` | `unit/`, `randomized/` (differential), `support/` (ledger, printing), `golden/`, `fuzz/` |
 | `tools/` | Data preparation scripts |
