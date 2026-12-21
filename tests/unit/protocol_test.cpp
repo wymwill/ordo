@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "protocol/codec.hpp"
+#include "protocol/market_data.hpp"
 #include "protocol/messages.hpp"
 
 using namespace lob;
@@ -259,5 +260,123 @@ TEST_CASE("protocol: decode agrees with the struct layout on this host") {
     std::array<std::byte, sizeof(NewOrderMsg)> raw{};
     std::memcpy(raw.data(), &msg, sizeof(msg));
     CHECK(Bytes(raw.begin(), raw.end()) == encode_to_vector(kNew, 5));
+  }
+}
+
+// ---- market data --------------------------------------------------------------------------------
+
+namespace {
+
+const matching::Trade kTrade{.aggressor_id = 0x0102030405060708ULL,
+                             .resting_id = 0x1112131415161718ULL,
+                             .aggressor_side = Side::Sell,
+                             .price = -3,
+                             .qty = 0xA1B2C3D4U};
+const matching::LevelUpdate kLevel{.side = Side::Buy, .price = 1'000'123, .total_qty = 1ULL << 40};
+
+Bytes encode_md(const MdEvent& event, SeqNum seq) {
+  Bytes out(kMaxMdMessageSize);
+  const std::size_t n = encode_market_data(event, seq, out);
+  out.resize(n);
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("market data: encode writes the exact little-endian wire layout") {
+  const Bytes trade = encode_md(kTrade, 0x0A0B);
+  REQUIRE(trade.size() == sizeof(TradeMsg));
+  CHECK(trade[0] == std::byte{0x0B});
+  CHECK(trade[1] == std::byte{0x0A});
+  CHECK(trade[8] == std::byte{48});
+  CHECK(trade[10] == std::byte{1});
+  CHECK(trade[16] == std::byte{0x08});
+  CHECK(trade[23] == std::byte{0x01});
+  CHECK(trade[24] == std::byte{0x18});
+  CHECK(trade[32] == std::byte{0xFD});  // -3 in two's complement
+  CHECK(trade[39] == std::byte{0xFF});
+  CHECK(trade[40] == std::byte{0xD4});
+  CHECK(trade[44] == std::byte{1});
+  for (std::size_t i = 45; i < 48; ++i) CHECK(trade[i] == std::byte{0});
+
+  const Bytes level = encode_md(kLevel, 1);
+  REQUIRE(level.size() == sizeof(LevelUpdateMsg));
+  CHECK(level[8] == std::byte{40});
+  CHECK(level[10] == std::byte{2});
+  CHECK(level[29] == std::byte{0x01});  // bit 40 of total_qty
+  CHECK(level[32] == std::byte{0});
+  for (std::size_t i = 33; i < 40; ++i) CHECK(level[i] == std::byte{0});
+}
+
+TEST_CASE("market data: round trip for both message types") {
+  for (const MdEvent& event : {MdEvent{kTrade}, MdEvent{kLevel}}) {
+    const Bytes wire = encode_md(event, 77);
+    const MdDecodeResult r = decode_market_data(wire);
+    REQUIRE(r.status == DecodeStatus::Ok);
+    CHECK(r.seq == 77);
+    CHECK(r.consumed == wire.size());
+    CHECK(r.event == event);
+  }
+}
+
+TEST_CASE("market data: encode returns 0 when the buffer is too small") {
+  Bytes out(sizeof(TradeMsg) - 1, std::byte{0xEE});
+  CHECK(encode_market_data(kTrade, 1, out) == 0);
+  for (const std::byte b : out) CHECK(b == std::byte{0xEE});
+  Bytes small(sizeof(LevelUpdateMsg) - 1);
+  CHECK(encode_market_data(kLevel, 1, small) == 0);
+}
+
+TEST_CASE("market data: decode needs the whole message") {
+  const Bytes wire = encode_md(kTrade, 5);
+  for (std::size_t n = 0; n < wire.size(); ++n) {
+    const MdDecodeResult r = decode_market_data(std::span(wire).first(n));
+    CHECK(r.status == DecodeStatus::NeedMore);
+    CHECK(r.consumed == 0);
+  }
+}
+
+TEST_CASE("market data: malformed messages") {
+  const Bytes good_trade = encode_md(kTrade, 1);
+  const Bytes good_level = encode_md(kLevel, 1);
+  auto check_malformed = [](Bytes b) {
+    CHECK(decode_market_data(b).status == DecodeStatus::Malformed);
+  };
+  {
+    Bytes b = good_trade;
+    put_u8(b, 10, 0);  // unknown type
+    check_malformed(b);
+    put_u8(b, 10, 3);
+    check_malformed(b);
+  }
+  {
+    Bytes b = good_trade;
+    put_u8(b, 8, 40);  // length of the other type
+    check_malformed(b);
+  }
+  {
+    Bytes b = good_level;
+    put_u8(b, 15, 1);  // header reserved
+    check_malformed(b);
+  }
+  {
+    Bytes b = good_trade;
+    put_u8(b, 44, 2);  // side
+    check_malformed(b);
+  }
+  {
+    Bytes b = good_trade;
+    put_u8(b, 47, 1);  // body reserved
+    check_malformed(b);
+  }
+  {
+    Bytes b = good_level;
+    put_u8(b, 32, 9);  // side
+    check_malformed(b);
+  }
+  {
+    Bytes b = good_level;
+    put_u8(b, 39, 1);  // body reserved
+    check_malformed(b);
   }
 }
